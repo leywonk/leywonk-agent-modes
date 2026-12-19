@@ -1,0 +1,93 @@
+#!/usr/bin/env bash
+# =============================================================================
+# skills-fetch
+# Clone repo-repo skill dari GitHub, cari SEMUA SKILL.md di dalamnya (apa pun
+# struktur foldernya), lalu kumpulkan ke gudang ~/skills-lib.
+#
+# Pakai:
+#   skills-fetch              semua repo di ~/.qwen-modes/repos.txt
+#   skills-fetch caveman      hanya repo yang URL-nya mengandung "caveman"
+#
+# Butuh: git  (Termux: pkg install git)
+# Aman dijalankan ulang = update (git pull, lalu skill dari repo yang sama diperbarui).
+# Skill yang sudah ada dari sumber lain TIDAK ditimpa.
+# =============================================================================
+set -u
+
+CONF="${QWEN_MODES_HOME:-$HOME/.qwen-modes}"
+LIB="${SKILLS_LIB:-$HOME/skills-lib}"
+SRC="${SKILLS_SRC:-$HOME/skills-src}"
+REPOS_FILE="${REPOS_FILE:-$CONF/repos.txt}"
+MANIFEST="$CONF/sources.tsv"      # nama<TAB>repo<TAB>path-asal
+
+mkdir -p "$CONF" "$LIB" "$SRC"; touch "$MANIFEST"
+command -v git >/dev/null 2>&1 || { echo "git belum terpasang. Jalankan: pkg install git"; exit 1; }
+
+[ -f "$REPOS_FILE" ] || { echo "repos.txt tidak ada di $CONF. Jalankan install.sh dulu."; exit 2; }
+
+only="${1:-}"
+declare -A seen
+n_new=0; n_upd=0; n_skip=0; n_repo=0; n_fail=0
+
+while IFS= read -r line; do
+  url="${line%%#*}"; url="$(printf '%s' "$url" | tr -d '[:space:]')"
+  [ -n "$url" ] || continue
+  if [ -n "$only" ]; then case "$url" in *"$only"*) ;; *) continue;; esac; fi
+
+  id="$(printf '%s' "$url" | sed -E 's#\.git$##; s#^.*[:/]([^/]+)/([^/]+)$#\1__\2#')"
+  dir="$SRC/$id"
+  echo "== $id"
+  if [ -d "$dir/.git" ]; then
+    git -C "$dir" pull --ff-only -q 2>/dev/null || echo "  ! gagal update (pakai salinan lama)"
+  else
+    if ! git clone --depth 1 -q "$url" "$dir" 2>/dev/null; then
+      echo "  ! gagal clone: $url"; n_fail=$((n_fail+1)); continue
+    fi
+  fi
+  n_repo=$((n_repo+1))
+
+  found=0
+  while IFS= read -r f; do
+    sd="$(dirname "$f")"
+    if [ "$sd" = "$dir" ]; then name="${id#*__}"; else name="$(basename "$sd")"; fi
+    found=$((found+1))
+
+    if [ -n "${seen[$name]:-}" ]; then n_skip=$((n_skip+1)); continue; fi
+    seen[$name]=1
+    owner="$(awk -F'\t' -v n="$name" '$1==n{print $2; exit}' "$MANIFEST")"
+
+    if [ -e "$LIB/$name" ]; then
+      if [ "$owner" = "$id" ]; then
+        rm -rf "$LIB/$name"; cp -r "$sd" "$LIB/$name"; rm -rf "$LIB/$name/.git"
+        n_upd=$((n_upd+1))
+      else
+        echo "  = $name sudah ada (${owner:-asal tidak diketahui}), dilewati"
+        n_skip=$((n_skip+1))
+      fi
+    else
+      cp -r "$sd" "$LIB/$name"; rm -rf "$LIB/$name/.git"
+      rel="${sd#"$dir"}"; rel="${rel#/}"; [ -n "$rel" ] || rel="."
+      printf '%s\t%s\t%s\n' "$name" "$id" "$rel" >> "$MANIFEST"
+      n_new=$((n_new+1))
+    fi
+  done < <(find "$dir" -name SKILL.md \
+      -not -path '*/.git/*' -not -path '*/node_modules/*' -not -path '*/tests/*' \
+      -not -path '*/test/*' -not -path '*/evals/*' -not -path '*/benchmarks/*' \
+      -not -path '*/dist/*' 2>/dev/null \
+      | awk -F/ '{print NF"\t"$0}' | sort -n | cut -f2-)
+
+  [ "$found" -eq 0 ] && echo "  (tidak ada SKILL.md - repo ini bukan skill, atau struktur lain)"
+  [ "$found" -gt 0 ] && echo "  $found SKILL.md ditemukan"
+done < "$REPOS_FILE"
+
+total=$(find "$LIB" -maxdepth 2 -name SKILL.md 2>/dev/null | wc -l | tr -d ' ')
+echo
+echo "Selesai: repo $n_repo | skill baru $n_new | diperbarui $n_upd | dilewati $n_skip | gagal clone $n_fail"
+echo "Gudang sekarang: $total skill di $LIB"
+
+if command -v mode >/dev/null 2>&1 || [ -x "$HOME/bin/mode" ]; then
+  M="$(command -v mode || echo "$HOME/bin/mode")"
+  echo; "$M" sync; echo; "$M" list
+else
+  echo "Jalankan install.sh dulu agar perintah mode tersedia."
+fi

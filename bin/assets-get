@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# assets-get <nama|url> [subfolder...]
+# Ambil aset referensi (font, icon, spek) ke ~/assets-ref, di luar folder yang dipindai agen.
+# Tanpa subfolder = clone dangkal penuh; dengan subfolder = sparse-checkout (hemat storage).
+set -u
+CONF="${QWEN_MODES_HOME:-$HOME/.qwen-modes}"
+ASSET_DIR="${ASSET_DIR:-$HOME/assets-ref}"
+LIST="${ASSETS_FILE:-$CONF/assets.txt}"
+arg="${1:-}"
+if [ -z "$arg" ]; then
+  echo "USAGE: assets-get <nama|url> [subfolder...]   contoh: assets-get lucide icons"
+  [ -f "$LIST" ] && { echo "Daftar ($LIST):"; grep -v '^[[:space:]]*#' "$LIST" | sed 's/^/  /'; }
+  exit 1
+fi
+shift
+case "$arg" in
+  http*|file:*|git@*) url="$arg" ;;
+  *) url="$(grep -v '^[[:space:]]*#' "$LIST" 2>/dev/null | grep -i -m1 -- "$arg" | tr -d '[:space:]')"
+     [ -n "$url" ] || { echo "tidak ketemu '$arg' di $LIST"; exit 1; } ;;
+esac
+id="$(printf '%s' "$url" | sed -E 's#\.git$##; s#^.*[:/]([^/]+)/([^/]+)$#\1__\2#')"
+dest="$ASSET_DIR/$id"
+case "$url" in
+  *google/fonts*) [ $# -gt 0 ] || { echo "google/fonts sangat besar. Sebutkan subfolder, mis.: assets-get fonts ofl/inter"; exit 1; } ;;
+esac
+mkdir -p "$ASSET_DIR"
+if [ -d "$dest/.git" ]; then
+  [ $# -gt 0 ] && git -C "$dest" sparse-checkout add "$@" 2>/dev/null
+  git -C "$dest" pull --ff-only -q 2>/dev/null || echo "  ! gagal update (pakai salinan lama)"
+elif [ $# -gt 0 ]; then
+  git clone -q --depth 1 --filter=blob:none --sparse "$url" "$dest" 2>/dev/null \
+    || git clone -q --depth 1 --sparse "$url" "$dest" || { echo "gagal clone $url"; exit 1; }
+  git -C "$dest" sparse-checkout set "$@" || exit 1
+else
+  git clone -q --depth 1 "$url" "$dest" || { echo "gagal clone $url"; exit 1; }
+fi
+echo "ok: $dest"

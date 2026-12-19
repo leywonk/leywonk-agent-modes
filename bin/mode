@@ -1,0 +1,386 @@
+#!/usr/bin/env bash
+# mode - atur skill aktif per mode kerja (hemat token). Mendukung Qwen CLI dan OpenCode.
+set -u
+CONF="${QWEN_MODES_HOME:-$HOME/.qwen-modes}"
+LIB="${SKILLS_LIB:-$HOME/skills-lib}"
+WORK="${WORK_DIR:-$HOME/work}"
+
+[ -f "$CONF/modes.conf" ] || { echo "modes.conf belum ada di $CONF. Jalankan install.sh dulu."; exit 2; }
+# shellcheck disable=SC1091
+. "$CONF/modes.conf"
+: "${GLOBAL:=master}"
+: "${MODES:=coding konten video}"
+: "${SAFE:=master}"
+: "${LINK_MODE:=link}"
+MISSING=0
+AGENT_SEL="${MODE_AGENT:-}"
+
+usage() {
+cat <<'USAGE'
+mode [-a qwen|opencode] <nama>   masuk ~/work/<nama>, pasang skill mode itu, jalankan agen
+mode [-a ...] here <nama>        pasang skill mode di folder SAAT INI (mis. repo), jalankan agen
+mode [-a ...] safe               kuota mepet: hanya skill SAFE (default: master), folder netral
+mode sync [--reset]              segarkan skill global + folder mode (--reset: ganti QWEN.md/AGENTS.md mode dengan template, cadangan .bak)
+mode import [folder]             kumpulkan skill ke gudang (default: folder skill global tiap agen dipindah)
+mode list                        ringkasan skill dan perkiraan token per mode
+mode check [--fix]               audit skill aktif (path/tool Claude, perintah kurang); exit 1 jika perlu tindakan
+mode check --code [d]            0-token: node --check + validasi JSON pada folder d (default .)
+mode doctor                      0-token: cek kebutuhan (bash, git, node, python3, agen, symlink, PATH)
+Agen: -a qwen|opencode, atau env MODE_AGENT, atau DEFAULT_AGENT di modes.conf; kosong = qwen bila ada, lalu opencode.
+Konfigurasi: ~/.qwen-modes/modes.conf   Gudang skill: ~/skills-lib
+USAGE
+}
+
+# ---------- agen ----------
+# agent_cfg <qwen|opencode> -> A_CMD A_CTX A_GDIR A_PDIR
+agent_cfg() {
+  case "$1" in
+    qwen)     A_CMD=qwen;     A_CTX=QWEN.md;   A_GDIR="${QWEN_SKILLS_DIR:-$HOME/.qwen/skills}";                  A_PDIR=".qwen/skills" ;;
+    opencode) A_CMD=opencode; A_CTX=AGENTS.md; A_GDIR="${OPENCODE_SKILLS_DIR:-$HOME/.config/opencode/skills}";   A_PDIR=".opencode/skills" ;;
+    *) echo "Agen tidak dikenal: $1 (qwen|opencode)" >&2; exit 1 ;;
+  esac
+}
+agent_present() {
+  case "$1" in
+    qwen) command -v qwen >/dev/null 2>&1 || [ -d "$HOME/.qwen" ] ;;
+    opencode) command -v opencode >/dev/null 2>&1 || [ -d "$HOME/.config/opencode" ] ;;
+    *) return 1 ;;
+  esac
+}
+# agen yang disinkronkan: AGENTS di modes.conf, atau yang terdeteksi, atau qwen
+sync_agents() {
+  local out="" a
+  if [ -n "${AGENTS:-}" ]; then echo "$AGENTS"; return 0; fi
+  for a in qwen opencode; do agent_present "$a" && out="$out $a"; done
+  echo "${out:-qwen}"
+}
+# agen yang dijalankan: -a > MODE_AGENT > DEFAULT_AGENT > qwen > opencode
+pick_agent() {
+  local a="${AGENT_SEL:-${DEFAULT_AGENT:-}}"
+  if [ -z "$a" ]; then
+    if command -v qwen >/dev/null 2>&1; then a=qwen
+    elif command -v opencode >/dev/null 2>&1; then a=opencode
+    else a=qwen; fi
+  fi
+  case "$a" in qwen|opencode) echo "$a" ;; *) echo "Agen tidak dikenal: $a (qwen|opencode)" >&2; return 1 ;; esac
+}
+run_agent() {
+  agent_cfg "$AGENT"
+  command -v "$A_CMD" >/dev/null 2>&1 || { echo "perintah '$A_CMD' tidak ditemukan di PATH (lihat README bagian Instal)"; exit 1; }
+  exec "$A_CMD" "$@"
+}
+
+skills_for() {
+  local v="SKILLS_$1"
+  if [ -n "${!v+x}" ]; then echo "${!v}"; return; fi
+  v="$1"; echo "${!v:-}"
+}
+valid_mode() { local m; for m in $MODES; do [ "$m" = "$1" ] && return 0; done; return 1; }
+fm_bytes() { awk 'NR==1&&$0!="---"{exit} NR>1&&$0=="---"{exit} {n+=length($0)+1} END{print n+0}' "$1"; }
+
+# link_skills <folder-tujuan> <skill...>  (hanya menyentuh symlink/salinan milik gudang)
+link_skills() {
+  local dest="$1"; shift
+  mkdir -p "$dest"
+  local l s
+  for l in "$dest"/*; do
+    if [ -L "$l" ]; then
+      case "$(readlink "$l")" in "$LIB"/*) rm -f "$l";; esac
+    elif [ -d "$l" ] && [ -f "$l/.leywonk-managed" ]; then
+      rm -rf "$l"
+    fi
+  done
+  for s in "$@"; do
+    if [ ! -f "$LIB/$s/SKILL.md" ]; then
+      echo "  ! belum ada di gudang: $s" >&2; MISSING=$((MISSING+1))
+    elif [ -e "$dest/$s" ]; then
+      echo "  ! sudah ada (bukan link), dilewati: $dest/$s" >&2
+    elif [ "$LINK_MODE" = "copy" ]; then
+      cp -r "$LIB/$s" "$dest/$s" && : > "$dest/$s/.leywonk-managed"
+    else
+      ln -s "$LIB/$s" "$dest/$s"
+    fi
+  done
+}
+
+# apply_mode <folder> <mode> <agen> [verbose]
+apply_mode() {
+  local d="$1" m="$2" a="$3" verbose="${4:-0}" ctx tpl
+  agent_cfg "$a"
+  # shellcheck disable=SC2046
+  link_skills "$d/$A_PDIR" $(skills_for "$m")
+  ctx="$d/$A_CTX"; tpl="$CONF/templates/$m.md"
+  if [ -f "$tpl" ]; then
+    if [ ! -f "$ctx" ]; then
+      cp "$tpl" "$ctx"
+    elif [ "$verbose" = 1 ] && ! cmp -s "$ctx" "$tpl"; then
+      echo "  i $A_CTX sudah ada di $d, tidak ditimpa. Template: $tpl" >&2
+    fi
+  fi
+}
+
+cmd_sync() {
+  local reset=0 m a ctx real d
+  [ "${1:-}" = "--reset" ] && reset=1
+  for a in $(sync_agents); do
+    agent_cfg "$a"
+    # shellcheck disable=SC2086
+    link_skills "$A_GDIR" $GLOBAL
+  done
+  for m in $MODES; do
+    mkdir -p "$WORK/$m/output"
+    for a in $(sync_agents); do
+      agent_cfg "$a"; ctx="$WORK/$m/$A_CTX"
+      if [ "$reset" -eq 1 ] && [ -f "$CONF/templates/$m.md" ] && [ -f "$ctx" ] \
+         && ! cmp -s "$ctx" "$CONF/templates/$m.md"; then
+        cp "$ctx" "$ctx.bak"; cp "$CONF/templates/$m.md" "$ctx"
+        echo "  reset: $ctx (cadangan: $A_CTX.bak)"
+      fi
+      apply_mode "$WORK/$m" "$m" "$a" 1
+    done
+  done
+  for a in $(sync_agents); do
+    agent_cfg "$a"; real=0
+    for d in "$A_GDIR"/*/; do
+      [ -d "$d" ] && [ ! -L "${d%/}" ] && [ ! -f "${d}.leywonk-managed" ] && real=$((real+1))
+    done
+    [ "$real" -gt 0 ] && echo "PERHATIAN: ada $real skill asli di $A_GDIR yang tetap aktif di semua mode. Jalankan: mode import"
+  done
+  echo "sync selesai (agen:$(sync_agents)). Skill belum ada di gudang: $MISSING"
+  return 0
+}
+
+cmd_import() {
+  local srcs="" n=0 d name src a move=0
+  if [ $# -ge 1 ]; then srcs="$1"
+  else
+    move=1
+    for a in $(sync_agents); do agent_cfg "$a"; srcs="$srcs $A_GDIR"; done
+  fi
+  mkdir -p "$LIB"
+  for src in $srcs; do
+    [ -d "$src" ] || { echo "folder tidak ada: $src"; continue; }
+    for d in "$src"/*/; do
+      d="${d%/}"; name="$(basename "$d")"
+      [ -f "$d/SKILL.md" ] || continue
+      [ -L "$d" ] && continue
+      [ -f "$d/.leywonk-managed" ] && continue
+      if [ -e "$LIB/$name" ]; then echo "  = sudah di gudang: $name"; continue; fi
+      if [ "$move" -eq 1 ]; then mv "$d" "$LIB/$name"; else cp -r "$d" "$LIB/$name"; fi
+      n=$((n+1))
+    done
+  done
+  echo "diimpor ke gudang: $n skill"
+  cmd_sync
+}
+
+SET_TOK=0
+show_set() {
+  local name="$1" list="${2:-}" c=0 t=0 miss="" s
+  for s in $list; do
+    if [ -f "$LIB/$s/SKILL.md" ]; then c=$((c+1)); t=$((t+$(fm_bytes "$LIB/$s/SKILL.md")))
+    else miss="$miss $s"; fi
+  done
+  echo "[$name] $c skill, ~$((t/4)) token deskripsi"
+  [ -n "$miss" ] && echo "   belum ada di gudang:$miss"
+  SET_TOK=$((t/4))
+  return 0
+}
+
+cmd_list() {
+  local total=0 n=0 f g m
+  for f in "$LIB"/*/SKILL.md; do
+    [ -f "$f" ] || continue
+    total=$((total+$(fm_bytes "$f"))); n=$((n+1))
+  done
+  echo "Gudang: $n skill (~$((total/4)) token deskripsi kalau SEMUA aktif)"
+  echo "(angka kira-kira: ukuran header SKILL.md / 4)"
+  echo
+  show_set "global" "$GLOBAL"; g=$SET_TOK
+  show_set "safe" "$SAFE"
+  for m in $MODES; do
+    show_set "$m" "$(skills_for "$m")"
+    echo "   aktif di mode ini (+global): ~$((SET_TOK+g)) token"
+  done
+  return 0
+}
+
+cmd_check() {
+  local fix=0 seen=" " all s d bad_line info_line n pat bad=0 info=0 total=0 t f m fmn
+  [ "${1:-}" = "--fix" ] && fix=1
+  all="$GLOBAL"; for m in $MODES; do all="$all $(skills_for "$m")"; done
+  for s in $all; do
+    case "$seen" in *" $s "*) continue;; esac
+    seen="$seen$s "; d="$LIB/$s"; total=$((total+1))
+    if [ ! -d "$d" ]; then echo "[$s] tidak ada di gudang"; bad=$((bad+1)); continue; fi
+    bad_line=""; info_line=""
+    if [ "$fix" -eq 1 ]; then
+      grep -rIlE 'CLAUDE_PLUGIN_ROOT|\.claude/skills' "$d" 2>/dev/null | while IFS= read -r f; do
+        sed -i -E 's#\$\{CLAUDE_PLUGIN_ROOT\}/(\.claude/)?skills/#'"$LIB"'/#g; s#(~|\$HOME)/\.claude/skills/#'"$LIB"'/#g' "$f"
+      done
+    fi
+    for pat in 'CLAUDE_PLUGIN_ROOT' '\.claude/skills'; do
+      n=$(grep -rIE "$pat" "$d" 2>/dev/null | wc -l | tr -d ' ')
+      [ "$n" -gt 0 ] && bad_line="$bad_line ${pat//\\/}x$n"
+    done
+    for pat in 'AskUserQuestion' 'TodoWrite' 'ExitPlanMode' 'Task tool' 'Skill tool'; do
+      n=$(grep -rIE "$pat" "$d" 2>/dev/null | wc -l | tr -d ' ')
+      [ "$n" -gt 0 ] && info_line="$info_line ${pat//\\/}x$n"
+    done
+    if find "$d" -name '*.py' 2>/dev/null | grep -q . && ! command -v python3 >/dev/null 2>&1; then bad_line="$bad_line butuh:python3"; fi
+    for t in ffmpeg jq; do
+      if grep -rIqw "$t" "$d" 2>/dev/null && ! command -v "$t" >/dev/null 2>&1; then bad_line="$bad_line butuh:$t"; fi
+    done
+    fmn="$(awk 'NR==1&&$0!="---"{exit} NR>1&&$0=="---"{exit} /^name:[[:space:]]*/{sub(/^name:[[:space:]]*/,""); gsub(/["\047]/,""); print; exit}' "$d/SKILL.md" 2>/dev/null)"
+    if [ -n "$fmn" ] && [ "$fmn" != "$s" ]; then info_line="$info_line nama-frontmatter='$fmn'!=folder"; fi
+    if ! printf '%s' "$s" | grep -qE '^[a-z0-9]+(-[a-z0-9]+)*$'; then info_line="$info_line nama-bukan-huruf-kecil-strip(OpenCode-menolak)"; fi
+    if [ -n "$bad_line" ]; then bad=$((bad+1)); echo "[$s]$bad_line"; fi
+    if [ -n "$info_line" ]; then info=$((info+1)); echo "(info) [$s]$info_line"; fi
+  done
+  # sinkron: skill yang disebut (dengan backtick) di template / QWEN.md / AGENTS.md mode harus aktif di modes.conf
+  local active w tf lbl
+  for m in $MODES; do
+    active=" $GLOBAL $(skills_for "$m") "
+    for tf in "$CONF/templates/$m.md" "$WORK/$m/QWEN.md" "$WORK/$m/AGENTS.md"; do
+      [ -f "$tf" ] || continue
+      case "$tf" in "$CONF"/*) lbl="template $m.md" ;; *) lbl="work/$m/$(basename "$tf")" ;; esac
+      for w in $(grep -oE '`[a-z0-9][a-z0-9-]*`' "$tf" | tr -d '`' | sort -u); do
+        [ -d "$LIB/$w" ] || continue
+        case "$active" in
+          *" $w "*) ;;
+          *) echo "[$m] $lbl menyebut '$w' tapi tidak aktif di modes.conf"; bad=$((bad+1)) ;;
+        esac
+      done
+    done
+  done
+  echo
+  echo "Diperiksa: $total skill aktif | perlu tindakan: $bad | info: $info"
+  echo "Tindakan: path Claude -> mode check --fix | butuh:<cmd> -> pasang dulu (mis. pkg install python)"
+  echo "Info: tool Claude (AskUserQuestion dll.) tidak ada di Qwen/OpenCode; pakai bagian teks skill saja. nama-frontmatter != folder bisa membuat OpenCode menolak skill itu."
+  if [ "$fix" -eq 1 ]; then echo "Catatan: perbaikan hilang jika skills-fetch memperbarui skill itu; jalankan --fix lagi."; fi
+  [ "$bad" -eq 0 ]
+}
+
+cmd_check_code() {
+  local dir="${1:-.}" fails=0 n=0 j=0 f
+  [ -d "$dir" ] || { echo "folder tidak ada: $dir"; return 2; }
+  if command -v node >/dev/null 2>&1; then
+    while IFS= read -r f; do
+      n=$((n+1))
+      node --check "$f" >/dev/null 2>&1 || { echo "FAIL node --check: $f"; fails=$((fails+1)); }
+    done < <(find "$dir" \( -name node_modules -o -name .git -o -name dist -o -name build \) -prune -o -type f \( -name '*.js' -o -name '*.mjs' -o -name '*.cjs' \) -print | head -200)
+  else
+    echo "node tidak ada, node --check dilewati"
+  fi
+  if command -v python3 >/dev/null 2>&1; then
+    while IFS= read -r f; do
+      j=$((j+1))
+      python3 -m json.tool "$f" >/dev/null 2>&1 || { echo "FAIL JSON: $f"; fails=$((fails+1)); }
+    done < <(find "$dir" \( -name node_modules -o -name .git -o -name dist -o -name build \) -prune -o -type f -name '*.json' ! -name 'package-lock.json' ! -name 'tsconfig*.json' -print | head -200)
+  else
+    echo "python3 tidak ada, validasi JSON dilewati"
+  fi
+  [ -f "$dir/tsconfig.json" ] && echo "catatan: tsc --noEmit berat di HP; jalankan di laptop atau Codespaces"
+  if [ "$fails" -eq 0 ]; then echo "PASS: code-check ($n berkas JS, $j berkas JSON)"; return 0; fi
+  echo "FAIL: code-check ($fails masalah)"; return 1
+}
+
+cmd_doctor() {
+  local bad=0 warn=0 a v n t
+  ok() { echo "ok        $*"; }
+  no() { echo "GAGAL     $*"; bad=$((bad+1)); }
+  wr() { echo "perhatian $*"; warn=$((warn+1)); }
+  if [ "${BASH_VERSINFO[0]:-0}" -ge 4 ]; then ok "bash ${BASH_VERSION%%(*}"; else no "bash >= 4 dibutuhkan (skills-fetch)"; fi
+  if command -v git >/dev/null 2>&1; then ok "git"; else no "git belum ada (Termux: pkg install git)"; fi
+  if command -v node >/dev/null 2>&1; then
+    v="$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0)"
+    ok "node v$(node -v | tr -d v)"
+    for a in $(sync_agents); do
+      [ "$a" = qwen ] && [ "${v:-0}" -lt 22 ] && wr "Qwen Code butuh Node.js 22+ (Termux: pkg install nodejs)"
+    done
+  else
+    wr "node belum ada (dibutuhkan Qwen CLI dan mode check --code; Termux: pkg install nodejs)"
+  fi
+  if command -v python3 >/dev/null 2>&1; then ok "python3"; else wr "python3 belum ada, out-check tidak bisa jalan (Termux: pkg install python)"; fi
+  command -v jq >/dev/null 2>&1 && ok "jq" || wr "jq belum ada (opsional; sebagian skill memakainya)"
+  command -v ffmpeg >/dev/null 2>&1 && ok "ffmpeg" || wr "ffmpeg belum ada (opsional; mode video, render di laptop/Codespaces saja)"
+  for a in $(sync_agents); do
+    agent_cfg "$a"
+    if command -v "$A_CMD" >/dev/null 2>&1; then ok "agen $A_CMD terpasang"
+    else
+      case "$a" in
+        qwen) wr "qwen belum terpasang: npm install -g @qwen-code/qwen-code@latest" ;;
+        opencode) wr "opencode belum terpasang: lihat README (HP: lewat proot Debian)" ;;
+      esac
+    fi
+  done
+  case ":$PATH:" in *":$HOME/bin:"*) ok "PATH memuat ~/bin" ;; *) no "~/bin belum ada di PATH (jalankan: source ~/.bashrc)" ;; esac
+  n=0; for t in "$LIB"/*/SKILL.md; do [ -f "$t" ] && n=$((n+1)); done
+  if [ "$n" -gt 1 ]; then ok "gudang skill: $n skill"; else wr "gudang skill hampir kosong, jalankan: skills-fetch"; fi
+  if [ -s "$CONF/compliance-terms.txt" ]; then ok "daftar kata terlarang ada"; else wr "compliance-terms.txt kosong/tidak ada; out-check akan gagal tertutup"; fi
+  mkdir -p "$WORK"; t="$WORK/.doctor.$$"
+  if ln -s "$LIB" "$t" 2>/dev/null; then ok "symlink didukung di $WORK"; else no "symlink tidak didukung di $WORK (jangan pakai ~/storage; atau set LINK_MODE=copy)"; fi
+  rm -f "$t"
+  [ -n "${TERMUX_VERSION:-}" ] && { ok "Termux $TERMUX_VERSION"; command -v termux-wake-lock >/dev/null 2>&1 && ok "termux-wake-lock tersedia (jalankan sebelum sesi panjang agar tidak mati saat layar padam)" || wr "termux-wake-lock tidak ditemukan; perbarui paket termux-tools"; }
+  echo
+  echo "doctor: gagal $bad | perhatian $warn"
+  [ "$bad" -eq 0 ]
+}
+
+cmd_safe() {
+  agent_cfg "$AGENT"
+  command -v "$A_CMD" >/dev/null 2>&1 || { echo "perintah '$A_CMD' tidak ditemukan di PATH"; exit 1; }
+  mkdir -p "$WORK/safe"; cd "$WORK/safe" || exit 1
+  # shellcheck disable=SC2086
+  link_skills "$A_GDIR" $SAFE
+  echo "mode safe: hanya skill [$SAFE]; dikembalikan saat $A_CMD ditutup" >&2
+  # shellcheck disable=SC2086
+  trap 'link_skills "$A_GDIR" $GLOBAL >/dev/null 2>&1' EXIT INT TERM
+  "$A_CMD" "$@"
+}
+
+# ---------- dispatch ----------
+if [ "${1:-}" = "-a" ] || [ "${1:-}" = "--agent" ]; then
+  [ $# -ge 2 ] || { usage; exit 1; }
+  AGENT_SEL="$2"; shift 2
+fi
+
+case "${1:-help}" in
+  help|-h|--help) usage ;;
+  doctor) cmd_doctor ;;
+  sync) shift; cmd_sync "$@" ;;
+  import) shift; cmd_import "$@" ;;
+  list|ls) cmd_list ;;
+  check)
+    shift
+    if [ "${1:-}" = "--code" ]; then shift; cmd_check_code "$@"; else cmd_check "$@"; fi ;;
+  safe) shift; AGENT="$(pick_agent)" || exit 1; cmd_safe "$@" ;;
+  here)
+    shift
+    [ $# -ge 1 ] || { usage; exit 1; }
+    valid_mode "$1" || { echo "Mode tidak dikenal: $1 (tersedia: $MODES)"; exit 1; }
+    m="$1"; shift
+    AGENT="$(pick_agent)" || exit 1
+    agent_cfg "$AGENT"
+    # shellcheck disable=SC2086
+    link_skills "$A_GDIR" $GLOBAL
+    apply_mode "$PWD" "$m" "$AGENT" 1
+    # symlink skill berisi path absolut mesin ini: jangan sampai ikut ter-commit
+    if [ -d "$PWD/.git" ]; then
+      mkdir -p "$PWD/.git/info"
+      for x in .qwen/skills/ .opencode/skills/; do grep -qxF "$x" "$PWD/.git/info/exclude" 2>/dev/null || echo "$x" >> "$PWD/.git/info/exclude"; done
+    fi
+    run_agent "$@" ;;
+  *)
+    if valid_mode "$1"; then
+      m="$1"; shift
+      AGENT="$(pick_agent)" || exit 1
+      agent_cfg "$AGENT"
+      mkdir -p "$WORK/$m/output"; cd "$WORK/$m" || exit 1
+      # shellcheck disable=SC2086
+      link_skills "$A_GDIR" $GLOBAL
+      apply_mode "$PWD" "$m" "$AGENT"; run_agent "$@"
+    else
+      echo "Mode tidak dikenal: $1 (tersedia: $MODES)"; usage; exit 1
+    fi ;;
+esac

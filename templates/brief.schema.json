@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": ["slug", "ver", "updated", "mode", "topic"],
+  "properties": {
+    "slug": { "type": "string", "minLength": 1 },
+    "ver": { "type": "integer", "minimum": 1 },
+    "updated": { "type": "string", "minLength": 1 },
+    "mode": { "type": "string", "enum": ["coding", "konten", "video"] },
+    "topic": { "type": "string", "minLength": 1 },
+    "needs_review": { "type": "boolean" }
+  }
+}

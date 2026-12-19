@@ -1,0 +1,14 @@
+output/
+skills-lib/
+skills-src/
+assets-ref/
+.qwen/skills/
+.opencode/skills/
+.env
+voice.md
+settings.json
+*.bak
+*.bak.*
+*.new
+__pycache__/
+.DS_Store

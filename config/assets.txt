@@ -1,0 +1,13 @@
+# Aset referensi (bukan skill). Ambil dengan: assets-get <nama> [subfolder...]
+https://github.com/google/fonts
+https://github.com/googlefonts/boldonse
+https://github.com/googlefonts/silkscreen
+https://github.com/googlefonts/smooch-sans
+https://github.com/vercel/geist-font
+https://github.com/JetBrains/JetBrainsMono
+https://github.com/lucide-icons/lucide
+https://github.com/phosphor-icons/core
+https://github.com/phosphor-icons/react
+https://github.com/simple-icons/simple-icons
+https://github.com/vscode-icons/vscode-icons
+https://github.com/w3c/wcag3

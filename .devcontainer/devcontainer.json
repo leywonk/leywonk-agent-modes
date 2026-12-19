@@ -1,0 +1,8 @@
+{
+  "name": "leywonk-agent-modes",
+  "image": "mcr.microsoft.com/devcontainers/javascript-node:1-22-bookworm",
+  "features": {
+    "ghcr.io/devcontainers/features/python:1": { "version": "3.12" }
+  },
+  "postCreateCommand": "bash ./install.sh --agent both --target codespaces --install-cli"
+}

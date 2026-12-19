@@ -1,0 +1,15 @@
+# Daftar skill per mode (pisahkan dengan spasi). Ubah lalu jalankan: mode sync
+GLOBAL="master"
+SAFE="master"
+MODES="coding konten video"
+SKILLS_coding="caveman writing-plans executing-plans systematic-debugging test-driven-development surgical-patch verification-before-completion"
+SKILLS_konten="brand ig-plan ig-caption ig-carousel ig-reel ig-human yt-plan yt-script yt-seo yt-package"
+SKILLS_video="yt-script yt-shorts yt-retention yt-edit design-system frontend-design surgical-patch verification-before-completion"
+
+# --- agen (install.sh mengisi dua baris ini saat modes.conf dibuat pertama kali) ---
+# AGENTS     = agen yang disinkronkan skill-nya: "qwen", "opencode", atau "qwen opencode"
+# DEFAULT_AGENT = agen yang dijalankan 'mode <nama>' bila tidak ada -a / MODE_AGENT
+# LINK_MODE  = "link" (symlink, default) atau "copy" (bila agen tidak melihat skill lewat symlink)
+#AGENTS="qwen"
+#DEFAULT_AGENT="qwen"
+#LINK_MODE="link"

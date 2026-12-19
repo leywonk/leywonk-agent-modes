@@ -1,0 +1,93 @@
+#!/usr/bin/env bash
+# out-check <slug> [--no-compliance]
+# Gate 0-token untuk output/<slug>/ : brief.json, versi turunan, kata terlarang, rahasia.
+# Exit: 0 PASS | 1 FAIL | 2 salah konfigurasi (gagal tertutup)
+set -u
+CONF="${QWEN_MODES_HOME:-$HOME/.qwen-modes}"
+SLUG=""; SKIPC=0
+for a in "$@"; do
+  case "$a" in
+    --no-compliance) SKIPC=1 ;;
+    -h|--help) echo "USAGE: out-check <slug> [--no-compliance]"; exit 0 ;;
+    *) SLUG="$a" ;;
+  esac
+done
+fail() { echo "FAIL: $*"; exit 1; }
+cfg()  { echo "CONFIG: $*"; exit 2; }
+[ -n "$SLUG" ] || { echo "USAGE: out-check <slug> [--no-compliance]"; exit 1; }
+
+DIR=""
+for base in "${OUTPUT_ROOT:-}" "$PWD/output" "$HOME/work/konten/output" "$HOME/work/video/output" "$HOME/work/coding/output"; do
+  if [ -n "$base" ] && [ -d "$base/$SLUG" ]; then DIR="$base/$SLUG"; break; fi
+done
+[ -n "$DIR" ] || fail "folder output/$SLUG tidak ditemukan"
+command -v python3 >/dev/null 2>&1 || cfg "python3 tidak ada (Termux: pkg install python)"
+
+# 1) brief.json + semua .json valid + remotion-props.json merujuk ver aktif
+OUT="$(python3 - "$DIR" "$SLUG" <<'PY'
+import json, os, sys
+d, slug = sys.argv[1], sys.argv[2]
+def bad(m):
+    print("FAIL: " + m); sys.exit(1)
+for fn in sorted(os.listdir(d)):
+    if fn.endswith(".json"):
+        try:
+            json.load(open(os.path.join(d, fn), encoding="utf-8"))
+        except Exception as e:
+            bad("%s tidak valid: %s" % (fn, e))
+p = os.path.join(d, "brief.json")
+if not os.path.isfile(p): bad("brief.json tidak ada")
+b = json.load(open(p, encoding="utf-8"))
+if not isinstance(b, dict): bad("brief.json harus berupa objek")
+for k in ("slug", "ver", "updated", "mode", "topic"):
+    if k not in b: bad("brief.json: kunci '%s' hilang" % k)
+if not isinstance(b["ver"], int) or isinstance(b["ver"], bool) or b["ver"] < 1: bad("ver harus integer >= 1")
+for k in ("slug", "updated", "topic"):
+    if not isinstance(b[k], str) or not b[k].strip(): bad("%s harus string tak kosong" % k)
+if b["mode"] not in ("coding", "konten", "video"): bad("mode harus coding, konten, atau video")
+if b["slug"] != slug: bad("slug di brief.json ('%s') berbeda dari nama folder ('%s')" % (b["slug"], slug))
+if "needs_review" in b and not isinstance(b["needs_review"], bool): bad("needs_review harus boolean")
+rp = os.path.join(d, "remotion-props.json")
+if os.path.isfile(rp):
+    r = json.load(open(rp, encoding="utf-8"))
+    if not isinstance(r, dict) or r.get("ver") != b["ver"]:
+        bad("remotion-props.json: ver harus %d (ditemukan %r)" % (b["ver"], r.get("ver") if isinstance(r, dict) else None))
+print(b["ver"])
+PY
+)"
+rc=$?
+[ "$rc" -eq 0 ] || { echo "$OUT"; exit 1; }
+VER="$OUT"
+
+# 2) turunan .md wajib merujuk master-script.md@ver aktif
+mds=""
+for f in "$DIR"/*.md; do [ -f "$f" ] && mds="$mds $f"; done
+if [ -n "$mds" ]; then
+  [ -f "$DIR/master-script.md" ] || fail "master-script.md tidak ada"
+  for f in $mds; do
+    [ "$(basename "$f")" = "master-script.md" ] && continue
+    grep -qE "source: master-script\.md@ver=${VER}([^0-9]|$)" "$f" || fail "versi basi/hilang di $(basename "$f") (butuh source: master-script.md@ver=${VER})"
+  done
+fi
+
+# 3) kata terlarang (gagal tertutup bila daftar tidak ada)
+if [ "$SKIPC" -eq 0 ]; then
+  TERMS=""
+  for t in "${COMPLIANCE_TERMS:-}" "$CONF/compliance-terms.txt"; do
+    if [ -n "$t" ] && [ -s "$t" ]; then TERMS="$t"; break; fi
+  done
+  [ -n "$TERMS" ] || cfg "compliance-terms.txt tidak ditemukan atau kosong (cari di $CONF). Pakai --no-compliance hanya jika sengaja."
+  TMP="$(mktemp)"
+  grep -v '^[[:space:]]*$' "$TERMS" | grep -v '^[[:space:]]*#' > "$TMP" || true
+  [ -s "$TMP" ] || { rm -f "$TMP"; cfg "daftar kata terlarang kosong: $TERMS"; }
+  HIT="$(grep -iwFn -f "$TMP" "$DIR"/*.md "$DIR"/*.json 2>/dev/null || true)"
+  rm -f "$TMP"
+  if [ -n "$HIT" ]; then echo "FAIL: kata terlarang ditemukan"; echo "$HIT"; exit 1; fi
+fi
+
+# 4) pemindai rahasia (hanya nama berkas yang dicetak)
+SEC="$(grep -rlIE '(AIza[0-9A-Za-z_-]{20,}|sk-or-v1-[0-9A-Za-z_-]{16,}|sk-[A-Za-z0-9]{32,}|ghp_[A-Za-z0-9]{20,}|AQ[0-9A-Za-z_-]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----)' "$DIR" 2>/dev/null || true)"
+[ -z "$SEC" ] || { echo "FAIL: kemungkinan rahasia di:"; echo "$SEC"; exit 1; }
+
+N="$(find "$DIR" -maxdepth 1 -type f | wc -l | tr -d ' ')"
+echo "PASS: out-check $SLUG (ver=$VER, $N berkas)"
