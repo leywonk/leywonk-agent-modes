@@ -9,8 +9,9 @@
 #   skills-fetch caveman      hanya repo yang URL-nya mengandung "caveman"
 #
 # Butuh: git  (Termux: pkg install git)
-# Aman dijalankan ulang = update (git pull, lalu skill dari repo yang sama diperbarui).
-# Skill yang sudah ada dari sumber lain TIDAK ditimpa.
+# Skill BARU langsung masuk gudang. Pembaruan skill yang sudah ada TIDAK ditimpa otomatis:
+# ditampilkan sebagai 'tertahan' (dengan ringkasan diff); terapkan sendiri: skills-fetch --apply-updates
+# Skill yang sudah ada dari sumber lain tidak pernah ditimpa.
 # =============================================================================
 set -u
 
@@ -25,9 +26,15 @@ command -v git >/dev/null 2>&1 || { echo "git belum terpasang. Jalankan: pkg ins
 
 [ -f "$REPOS_FILE" ] || { echo "repos.txt tidak ada di $CONF. Jalankan install.sh dulu."; exit 2; }
 
-only="${1:-}"
+only=""; APPLY=0
+for a in "$@"; do case "$a" in --apply-updates) APPLY=1 ;; *) only="$a" ;; esac; done
 declare -A seen
-n_new=0; n_upd=0; n_skip=0; n_repo=0; n_fail=0
+PENDING=()
+n_new=0; n_upd=0; n_skip=0; n_repo=0; n_fail=0; n_pend=0; n_base=0
+
+set_hash() { # nama hash -> perbarui kolom ke-4 di sources.tsv
+  awk -F'\t' -v OFS='\t' -v n="$1" -v h="$2" '$1==n{$4=h} {print}' "$MANIFEST" > "$MANIFEST.tmp" && mv "$MANIFEST.tmp" "$MANIFEST"
+}
 
 while IFS= read -r line; do
   url="${line%%#*}"; url="$(printf '%s' "$url" | tr -d '[:space:]')"
@@ -45,6 +52,7 @@ while IFS= read -r line; do
     fi
   fi
   n_repo=$((n_repo+1))
+  head="$(git -C "$dir" rev-parse --short=12 HEAD 2>/dev/null || true)"
 
   found=0
   while IFS= read -r f; do
@@ -58,8 +66,12 @@ while IFS= read -r line; do
 
     if [ -e "$LIB/$name" ]; then
       if [ "$owner" = "$id" ]; then
-        rm -rf "$LIB/$name"; cp -r "$sd" "$LIB/$name"; rm -rf "$LIB/$name/.git"
-        n_upd=$((n_upd+1))
+        rel="${sd#"$dir"}"; rel="${rel#/}"; [ -n "$rel" ] || rel="."
+        old="$(awk -F'\t' -v n="$name" '$1==n{print $4; exit}' "$MANIFEST")"
+        if [ -z "$old" ]; then set_hash "$name" "$head"; n_base=$((n_base+1))
+        elif [ "$old" = "$head" ]; then :
+        elif git -C "$dir" diff --quiet "$old" "$head" -- "$rel" 2>/dev/null; then set_hash "$name" "$head"
+        else PENDING+=("$name|$rel|$old|$head|$dir"); n_pend=$((n_pend+1)); fi
       else
         echo "  = $name sudah ada (${owner:-asal tidak diketahui}), dilewati"
         n_skip=$((n_skip+1))
@@ -67,7 +79,7 @@ while IFS= read -r line; do
     else
       cp -r "$sd" "$LIB/$name"; rm -rf "$LIB/$name/.git"
       rel="${sd#"$dir"}"; rel="${rel#/}"; [ -n "$rel" ] || rel="."
-      printf '%s\t%s\t%s\n' "$name" "$id" "$rel" >> "$MANIFEST"
+      printf '%s\t%s\t%s\t%s\n' "$name" "$id" "$rel" "$head" >> "$MANIFEST"
       n_new=$((n_new+1))
     fi
   done < <(find "$dir" -name SKILL.md \
@@ -80,14 +92,40 @@ while IFS= read -r line; do
   [ "$found" -gt 0 ] && echo "  $found SKILL.md ditemukan"
 done < "$REPOS_FILE"
 
+if [ "$n_pend" -gt 0 ]; then
+  echo
+  echo "Pembaruan TERTAHAN untuk $n_pend skill (isi berubah di sumbernya; tidak ditimpa otomatis):"
+  for e in "${PENDING[@]}"; do
+    IFS='|' read -r pn prel pold phead pdir <<< "$e"
+    echo "  * $pn ($pold -> $phead)"; git -C "$pdir" diff --stat "$pold" "$phead" -- "$prel" 2>/dev/null | tail -3 | sed 's/^/      /'
+  done
+  if [ "$APPLY" -eq 1 ]; then
+    if [ -t 0 ] && [ -t 1 ]; then
+      printf 'Terapkan pembaruan di atas ke gudang? [y/N] '; read -r ans
+      case "$ans" in
+        y|Y) for e in "${PENDING[@]}"; do
+               IFS='|' read -r pn prel pold phead pdir <<< "$e"
+               rm -rf "${LIB:?}/$pn"; cp -r "$pdir/$prel" "$LIB/$pn"; rm -rf "$LIB/$pn/.git"; set_hash "$pn" "$phead"; n_upd=$((n_upd+1))
+             done; n_pend=0; echo "diterapkan. Jalankan lagi: mode check --fix" ;;
+        *) echo "dibatalkan." ;;
+      esac
+    else
+      echo "DITOLAK: --apply-updates hanya di terminal interaktif. Jalankan sendiri, bukan lewat agen."
+    fi
+  else
+    echo "  Tinjau perubahannya, lalu terapkan sendiri di terminal: skills-fetch --apply-updates"
+  fi
+fi
+[ "$n_base" -gt 0 ] && echo "(baseline versi dicatat untuk $n_base skill lama; perubahan berikutnya akan terdeteksi)"
+
 total=$(find "$LIB" -maxdepth 2 -name SKILL.md 2>/dev/null | wc -l | tr -d ' ')
 echo
-echo "Selesai: repo $n_repo | skill baru $n_new | diperbarui $n_upd | dilewati $n_skip | gagal clone $n_fail"
+echo "Selesai: repo $n_repo | skill baru $n_new | diperbarui $n_upd | tertahan $n_pend | dilewati $n_skip | gagal clone $n_fail"
 echo "Gudang sekarang: $total skill di $LIB"
 
 if command -v mode >/dev/null 2>&1 || [ -x "$HOME/bin/mode" ]; then
   M="$(command -v mode || echo "$HOME/bin/mode")"
   echo; "$M" sync; echo; "$M" list
 else
-  echo "Jalankan install.sh dulu agar perintah mode tersedia."
+  echo "Jalankan qwen-modes-setup.sh dulu agar perintah 'mode' tersedia."
 fi

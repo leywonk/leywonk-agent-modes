@@ -4,7 +4,7 @@ Kepatuhan kredit/BPR: jangan klaim "aman", "terpercaya", "pasti cair"; jangan ru
 
 Alur:
 1. Konsep kurang jelas -> skill `master` (durasi, rasio, gaya, narasi, penutup, aset brand).
-2. Tulis `output/<slug>/brief.json` dan `master-script.md` lebih dulu; tunggu GAS atau revisi.
+2. Tulis `output/<slug>/brief.json` dan `master-script.md` lebih dulu. Gate 2: jika turunan >= 3, balas nama berkas + ringkasan 3 baris dan tunggu LANJUT atau revisi 1 baris.
 3. Naskah: `yt-script`; hook dan ritme: `yt-retention`; vertikal: `yt-shorts`; visual: `design-system` / `frontend-design`.
 4. Siapkan `output/<slug>/remotion-props.json` dengan `"ver": N` sesuai brief.json.
 5. Sebelum selesai: `out-check <slug>`.

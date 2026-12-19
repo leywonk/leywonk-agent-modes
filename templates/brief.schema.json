@@ -8,6 +8,10 @@
     "updated": { "type": "string", "minLength": 1 },
     "mode": { "type": "string", "enum": ["coding", "konten", "video"] },
     "topic": { "type": "string", "minLength": 1 },
-    "needs_review": { "type": "boolean" }
+    "needs_review": { "type": "boolean" },
+    "answers": { "type": ["object", "string"] },
+    "skills": { "type": "array", "items": { "type": "string" } },
+    "status": { "type": "string", "enum": ["draft", "in_progress", "done"] },
+    "next": { "type": "string" }
   }
 }

@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+# skill-find <kata...> [-n N] [--plain]   cari skill di gudang (0-token, tanpa memuat semuanya)
+# skill-find --mode <mode>                 daftar skill yang aktif di sebuah mode
+set -u
+. "$(dirname "$(readlink -f "$0")")/leywonk-lib.sh"
+load_conf
+N=5; MODE=""; PLAIN=0; KW=""
+usage() { sed -n '2,4p' "$0" | sed 's/^# //'; exit "${1:-1}"; }
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -n) N="${2:-5}"; shift 2 ;;
+    --mode) MODE="${2:-}"; shift 2 ;;
+    --plain) PLAIN=1; shift ;;
+    -h|--help) usage 0 ;;
+    *) KW="$KW $1"; shift ;;
+  esac
+done
+
+if [ -n "$MODE" ]; then
+  if [ "$MODE" != global ] && ! valid_mode "$MODE"; then echo "mode tidak dikenal: $MODE (tersedia: $MODES)"; exit 1; fi
+  echo "Skill aktif di mode $MODE (+ global):"
+  list="$GLOBAL"; [ "$MODE" = global ] || list="$GLOBAL $(skills_for "$MODE")"
+  for s in $list; do
+    if [ -f "$LIB/$s/SKILL.md" ]; then echo "- $s: $(hint_of "$s")"; else echo "- $s: (belum ada di gudang)"; fi
+  done
+  exit 0
+fi
+[ -n "${KW// /}" ] || usage
+
+expand() { # sinonim Indonesia -> Inggris (deskripsi skill umumnya berbahasa Inggris)
+  case "$1" in
+    video) echo "video remotion" ;; konten) echo "content social" ;; naskah|skrip) echo "script" ;;
+    desain) echo "design ui" ;; kode) echo "code" ;; uji|tes) echo "test" ;; keamanan) echo "security" ;;
+    riset) echo "research" ;; gambar) echo "image" ;; iklan) echo "ad marketing" ;; judul) echo "title headline" ;;
+    dokumentasi) echo "docs documentation" ;; refaktor) echo "refactor" ;; analitik) echo "analytics" ;;
+    *) echo "$1" ;;
+  esac
+}
+ALLKW=""
+for k in $KW; do ALLKW="$ALLKW $(expand "$(echo "$k" | tr 'A-Z' 'a-z')")"; done
+
+RES="$(find "$LIB" -maxdepth 2 -name SKILL.md 2>/dev/null | sort | xargs awk -v kws="$ALLKW" '
+  function flush(   t,nm,i,sc){ if(n=="")return; t=tolower(d); nm=tolower(n); sc=0
+    for(i=1;i<=nk;i++){ if(index(nm,kw[i]))sc+=3; if(index(t,kw[i]))sc+=1 }
+    if(sc>0) printf "%d\t%s\t%s\n", sc, n, d; n="" }
+  BEGIN{ nk=split(tolower(kws),kw," ") }
+  FNR==1{ flush(); n=FILENAME; sub(/\/SKILL\.md$/,"",n); sub(/.*\//,"",n); d=""; cap=0; st=($0=="---")?1:0; next }
+  st==1&&$0=="---"{ st=2; next }
+  st==1{ if($0~/^description:/){x=$0; sub(/^description:[ \t]*/,"",x); d=x; cap=1; next}
+         if(cap&&$0~/^[ \t]+[^ \t]/){x=$0; sub(/^[ \t]+/,"",x); d=d" "x; next}
+         if($0~/^[A-Za-z_-]+:/)cap=0 }
+  END{ flush() }' 2>/dev/null | sort -t "$(printf '\t')" -k1,1nr -k2,2)"
+
+if [ -z "$RES" ]; then
+  [ "$PLAIN" -eq 1 ] || echo "Tidak ada yang cocok di gudang untuk:$KW. Coba kata lain, atau pasang baru: skill-add <url>"
+  exit 0
+fi
+TOTAL="$(printf '%s\n' "$RES" | wc -l | tr -d ' ')"
+printf '%s\n' "$RES" | head -n "$N" | while IFS="$(printf '\t')" read -r sc name desc; do
+  desc="$(printf '%s' "$desc" | sed -E "s/^[\"']//; s/[\"']\$//; s/^[>|][-+]?[ ]*//; s/\. .*//" | cut -c1-70)"
+  act="$(active_in "$name")"
+  if [ -n "$act" ]; then st="aktif:$act"; else st="gudang"; fi
+  echo "[$st] $name - $desc"
+done
+[ "$PLAIN" -eq 1 ] || echo "($TOTAL cocok; tampil $((TOTAL<N?TOTAL:N)); -n 20 untuk lebih. Pakai sementara: skill-show <nama> | aktifkan: skill-enable <nama> <mode>)"

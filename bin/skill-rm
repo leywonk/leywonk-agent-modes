@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# skill-rm <skill> [mode|global]   nonaktifkan skill (default: dari semua mode)
+# skill-rm <skill> --purge         juga hapus dari gudang (terminal interaktif + konfirmasi)
+set -u
+. "$(dirname "$(readlink -f "$0")")/leywonk-lib.sh"
+load_conf
+s="${1:-}"; arg="${2:-}"
+[ -n "$s" ] || { echo "USAGE: skill-rm <skill> [mode|global|--purge]"; exit 1; }
+case "$s" in */*|*..*) echo "nama skill tidak valid"; exit 1 ;; esac
+PURGE=0; TARGETS="global $MODES"
+if [ "$arg" = "--purge" ]; then PURGE=1
+elif [ -n "$arg" ]; then
+  if [ "$arg" != global ] && ! valid_mode "$arg"; then echo "mode tidak dikenal: $arg"; exit 1; fi
+  TARGETS="$arg"
+fi
+if [ "$PURGE" -eq 1 ]; then
+  is_tty || { echo "DITOLAK: --purge hanya di terminal interaktif. Jalankan sendiri, bukan lewat agen."; exit 3; }
+  [ -d "$LIB/$s" ] || { echo "skill '$s' tidak ada di gudang"; exit 1; }
+  printf "Hapus '%s' dari gudang dan semua mode? [y/N] " "$s"; read -r ans
+  case "$ans" in y|Y) ;; *) echo "dibatalkan."; exit 1 ;; esac
+fi
+cp "$CONF/modes.conf" "$CONF/modes.conf.bak"; changed=0
+for t in $TARGETS; do
+  var="$(conf_var_for "$t")"; cur="$(conf_get "$CONF/modes.conf" "$var")"; new=""
+  for x in $cur; do [ "$x" = "$s" ] || new="$new $x"; done
+  new="${new# }"
+  if [ "$new" != "$cur" ]; then conf_set "$CONF/modes.conf" "$var" "$new"; echo "ok: '$s' dilepas dari $t"; changed=$((changed+1)); fi
+done
+if [ "$PURGE" -eq 1 ]; then
+  rm -rf "${LIB:?}/$s"
+  [ -f "$CONF/sources.tsv" ] && { awk -F'\t' -v n="$s" '$1!=n' "$CONF/sources.tsv" > "$CONF/sources.tsv.tmp" && mv "$CONF/sources.tsv.tmp" "$CONF/sources.tsv"; }
+  echo "ok: '$s' dihapus dari gudang"
+elif [ "$changed" -eq 0 ]; then echo "'$s' tidak terdaftar di $TARGETS."; fi
+"$(dirname "$(readlink -f "$0")")/mode" sync | tail -2
+if [ "$PURGE" -eq 0 ] && [ "$changed" -gt 0 ]; then
+  "$(dirname "$(readlink -f "$0")")/mode" check 2>/dev/null | grep "menyebut '$s'" | head -3 | sed 's/^/saran: /'
+fi

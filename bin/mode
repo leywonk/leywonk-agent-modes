@@ -26,6 +26,7 @@ mode list                        ringkasan skill dan perkiraan token per mode
 mode check [--fix]               audit skill aktif (path/tool Claude, perintah kurang); exit 1 jika perlu tindakan
 mode check --code [d]            0-token: node --check + validasi JSON pada folder d (default .)
 mode doctor                      0-token: cek kebutuhan (bash, git, node, python3, agen, symlink, PATH)
+Kelola skill: skill-find | skill-show | skill-add | skill-enable | skill-rm
 Agen: -a qwen|opencode, atau env MODE_AGENT, atau DEFAULT_AGENT di modes.conf; kosong = qwen bila ada, lalu opencode.
 Konfigurasi: ~/.qwen-modes/modes.conf   Gudang skill: ~/skills-lib
 USAGE
@@ -103,20 +104,50 @@ link_skills() {
   done
 }
 
+skill_hint() {
+  awk 'NR==1&&$0!="---"{exit} NR>1&&$0=="---"{exit}
+       /^description:/{sub(/^description:[ \t]*/,""); d=$0; cap=1; next}
+       cap&&/^[ \t]+[^ \t]/{sub(/^[ \t]+/,""); d=d" "$0; next}
+       /^[A-Za-z_-]+:/{cap=0}
+       END{print d}' "$LIB/$1/SKILL.md" 2>/dev/null | sed -E "s/^[\"']//; s/^[>|][-+]?[ ]*//; s/\. .*//; s/[\"']\$//" | cut -c1-70
+}
+# blok terkelola: skill aktif di mode yang belum disebut di alur QWEN.md (mencegah skill baru tak terpetakan)
+extras_block() { # <QWEN.md> <mode>
+  local f="$1" m="$2" b="# >>> skill-tambahan >>>" e="# <<< skill-tambahan <<<" mentioned s list=""
+  sed -i "/^$b\$/,/^$e\$/d" "$f"
+  mentioned="$(grep -oE '`[a-z0-9][a-z0-9-]*`' "$f" | tr -d '`' | sort -u | tr '\n' ' ')"
+  for s in $(skills_for "$m"); do
+    [ -f "$LIB/$s/SKILL.md" ] || continue
+    case " $mentioned " in *" $s "*) continue ;; esac
+    list="$list- \`$s\` - $(skill_hint "$s")"$'\n'
+  done
+  [ -n "$list" ] || return 0
+  if [ -s "$f" ] && [ "$(tail -c1 "$f" | wc -l)" -eq 0 ]; then echo >> "$f"; fi
+  { printf '%s\n' "$b"; printf 'Skill aktif lain di mode ini (pakai bila relevan):\n'; printf '%s' "$list"; printf '%s\n' "$e"; } >> "$f"
+}
+
 # apply_mode <folder> <mode> <agen> [verbose]
 apply_mode() {
-  local d="$1" m="$2" a="$3" verbose="${4:-0}" ctx tpl
+  local d="$1" m="$2" a="$3" verbose="${4:-0}" ctx tpl created=0
   agent_cfg "$a"
   # shellcheck disable=SC2046
   link_skills "$d/$A_PDIR" $(skills_for "$m")
-  ctx="$d/$A_CTX"; tpl="$CONF/templates/$m.md"
+  ctx="$d/$A_CTX"; tpl="$CONF/templates/$m.md"; created=0
   if [ -f "$tpl" ]; then
     if [ ! -f "$ctx" ]; then
-      cp "$tpl" "$ctx"
-    elif [ "$verbose" = 1 ] && ! cmp -s "$ctx" "$tpl"; then
+      cp "$tpl" "$ctx"; created=1
+    elif [ "$verbose" = 1 ] && ! sed '/^# >>> skill-tambahan >>>$/,/^# <<< skill-tambahan <<<$/d' "$ctx" | cmp -s - "$tpl"; then
       echo "  i $A_CTX sudah ada di $d, tidak ditimpa. Template: $tpl" >&2
     fi
   fi
+  # peta otomatis: skill aktif yang belum disebut di alur (hanya di folder kerja kita atau berkas yang baru kita buat)
+  if [ -f "$ctx" ]; then
+    case "$d" in
+      "$WORK"/*) extras_block "$ctx" "$m" ;;
+      *) [ "$created" = 1 ] && extras_block "$ctx" "$m" ;;
+    esac
+  fi
+  return 0
 }
 
 cmd_sync() {
@@ -310,7 +341,7 @@ cmd_doctor() {
     else
       case "$a" in
         qwen) wr "qwen belum terpasang: npm install -g @qwen-code/qwen-code@latest" ;;
-        opencode) wr "opencode belum terpasang: lihat README (HP: lewat proot Debian)" ;;
+        opencode) wr "opencode belum terpasang: laptop = npm install -g opencode-ai; HP = build Bionic komunitas (README 6.1b) atau proot (6.2)" ;;
       esac
     fi
   done

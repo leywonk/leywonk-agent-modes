@@ -1,0 +1,120 @@
+#!/usr/bin/env bash
+# skill-add <url|owner/repo>   tahap sementara: clone, pindai, laporan (TIDAK memasang)
+# skill-add --apply <id>       pasang ke gudang (hanya terminal interaktif + konfirmasi)
+# skill-add --list | --discard <id>
+set -u
+. "$(dirname "$(readlink -f "$0")")/leywonk-lib.sh"
+load_conf
+INC="$CONF/incoming"; MANIFEST="$CONF/sources.tsv"; HERE="$(dirname "$(readlink -f "$0")")"
+fail() { echo "GAGAL: $*"; exit 1; }
+usage() { sed -n '2,5p' "$0" | sed 's/^# //'; exit "${1:-1}"; }
+EXC=(-not -path '*/.git/*' -not -path '*/node_modules/*' -not -path '*/tests/*' -not -path '*/test/*' -not -path '*/evals/*' -not -path '*/benchmarks/*' -not -path '*/dist/*')
+
+norm_url() {
+  case "$1" in
+    https://github.com/*) echo "$1" | grep -qE '^https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(\.git)?/?$' && { u="${1%/}"; echo "${u%.git}"; return 0; } ;;
+    *) echo "$1" | grep -qE '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$' && ! echo "$1" | grep -qE '(^|/)\.{1,2}(/|$)' && { echo "https://github.com/$1"; return 0; } ;;
+  esac
+  return 1
+}
+
+scan_cat() { # label regex
+  local out c
+  out="$(grep -rInEi "$2" "$d/repo" --exclude-dir=.git --exclude-dir=node_modules 2>/dev/null | head -50)"
+  [ -n "$out" ] || return 0
+  c="$(printf '%s\n' "$out" | wc -l | tr -d ' ')"
+  echo "  ! $1: $c baris"
+  printf '%s\n' "$out" | head -2 | sed -E "s#^$d/repo/##" | cut -c1-110 | sed 's/^/      /'
+  FLAGS=$((FLAGS+1))
+}
+
+cmd_stage() {
+  local url id commit nfiles size name rel nsk=0 sim
+  url="$(norm_url "$1")" || fail "hanya github.com (https://github.com/pemilik/repo atau pemilik/repo): $1"
+  command -v git >/dev/null 2>&1 || fail "git belum terpasang"
+  id="$(printf '%s' "$url" | sed -E 's#^.*[:/]([^/]+)/([^/]+)$#\1__\2#')"
+  d="$INC/$id"; rm -rf "$d"; mkdir -p "$d"
+  git clone -q --depth 1 "$url" "$d/repo" 2>/dev/null || { rm -rf "$d"; fail "clone gagal: $url"; }
+  commit="$(git -C "$d/repo" rev-parse --short=12 HEAD)"; echo "$commit" > "$d/commit"; echo "$url" > "$d/url"
+  : > "$d/skills.lst"
+  declare -A seen=()
+  while IFS= read -r f; do
+    sd="$(dirname "$f")"
+    if [ "$sd" = "$d/repo" ]; then name="${id#*__}"; rel="."; else name="$(basename "$sd")"; rel="${sd#"$d/repo/"}"; fi
+    [ -n "${seen[$name]:-}" ] && continue; seen[$name]=1
+    printf '%s\t%s\n' "$name" "$rel" >> "$d/skills.lst"
+  done < <(find "$d/repo" -name SKILL.md "${EXC[@]}" 2>/dev/null | awk -F/ '{print NF"\t"$0}' | sort -n | cut -f2-)
+  nsk="$(wc -l < "$d/skills.lst" | tr -d ' ')"
+  nfiles="$(find "$d/repo" -type f -not -path '*/.git/*' | wc -l | tr -d ' ')"
+  size="$(du -sk --exclude=.git "$d/repo" 2>/dev/null | cut -f1)"
+  FLAGS=0
+  {
+    echo "== skill-add: $id  commit $commit"
+    echo "Sumber: $url | berkas: $nfiles | ~${size:-?} KB | skill ditemukan: $nsk"
+    if [ "$nsk" -eq 0 ]; then echo "Tidak ada SKILL.md: ini bukan repo skill."; fi
+    echo "Skill:"
+    while IFS="$(printf '\t')" read -r name rel; do
+      sk="$d/repo/$rel/SKILL.md"; [ "$rel" = "." ] && sk="$d/repo/SKILL.md"
+      echo "- $name ($rel): $(fm_desc "$sk" | sed -E 's/\. .*//' | cut -c1-80)"
+      if [ -e "$LIB/$name" ]; then echo "    (sudah ada di gudang; akan dilewati)"; fi
+      fmn="$(awk 'NR==1&&$0!="---"{exit} NR>1&&$0=="---"{exit} /^name:[[:space:]]*/{sub(/^name:[[:space:]]*/,""); gsub(/["\047]/,""); print; exit}' "$sk" 2>/dev/null)"
+      if [ -n "$fmn" ] && [ "$fmn" != "$name" ]; then echo "    (info) nama di frontmatter '$fmn' != folder '$name': OpenCode bisa menolak skill ini"; fi
+      printf '%s' "$name" | grep -qE '^[a-z0-9]+(-[a-z0-9]+)*$' || echo "    (info) nama bukan huruf-kecil-dengan-strip: OpenCode bisa menolak skill ini"
+    done < "$d/skills.lst" | head -24
+    echo "Mirip yang sudah ada (petunjuk, 1 per skill):"
+    sim=0
+    while IFS="$(printf '\t')" read -r name rel; do
+      [ "$sim" -ge 6 ] && break
+      t="$("$HERE/skill-find" --plain -n 1 $(echo "$name" | tr '-' ' ') 2>/dev/null | head -1)"
+      [ -n "$t" ] && { echo "  $name ~ $t"; sim=$((sim+1)); }
+    done < "$d/skills.lst"
+    [ "$sim" -eq 0 ] && echo "  (tidak ada)"
+    echo "Pemindaian pola berisiko (petunjuk, bukan jaminan):"
+    scan_cat "unduh lalu jalankan" 'curl[^|]*\|[ ]*(sudo[ ]+)?(ba)?sh|wget[^|]*\|[ ]*(ba)?sh'
+    scan_cat "eval / dekode" '(^|[^a-zA-Z_])eval[ (]|base64[ ]+(-d|--decode)'
+    scan_cat "hapus rekursif" 'rm[ ]+-[a-zA-Z]*r[a-zA-Z]*f|rm[ ]+-[a-zA-Z]*f[a-zA-Z]*r'
+    scan_cat "akses kunci atau rahasia" '\.ssh|id_rsa|id_ed25519|\.aws/credentials|/etc/passwd|(^|[^a-zA-Z_])\.env([^a-zA-Z_]|$)'
+    scan_cat "koneksi jaringan mentah" '/dev/tcp|nc[ ]+-e|bash[ ]+-i'
+    scan_cat "persistensi" 'crontab|authorized_keys|\.bashrc|\.zshrc|\.profile'
+    scan_cat "izin tinggi" 'chmod[ ]+(\+x|7[0-9][0-9])|sudo '
+    scan_cat "pasang paket" 'pip3?[ ]+install|npm[ ]+(i|install)([ ]|$)|apt(-get)?[ ]+install'
+    scan_cat "indikasi prompt-injection" 'ignore (all |any )?(previous|prior|above) instructions|abaikan (semua )?instruksi|disregard (the )?(system|previous)'
+    nb="$(grep -rIL . "$d/repo" --exclude-dir=.git 2>/dev/null | wc -l | tr -d ' ')"
+    nx="$(find "$d/repo" -type f -perm -u+x -not -path '*/.git/*' 2>/dev/null | wc -l | tr -d ' ')"
+    [ "$nb" -gt 0 ] && { echo "  ! berkas biner: $nb"; FLAGS=$((FLAGS+1)); }
+    [ "$nx" -gt 0 ] && echo "  i berkas executable: $nx"
+    [ "$FLAGS" -eq 0 ] && echo "  (tidak ada pola berisiko yang dikenali)"
+    echo "STATUS: BELUM DIPASANG. Baca SKILL.md-nya dulu bila sumber tidak kamu kenal."
+    echo "Pasang (jalankan sendiri di terminal): skill-add --apply $id"
+    echo "Batal: skill-add --discard $id"
+  } | tee "$d/report.txt"
+}
+
+cmd_apply() {
+  local id="$1" d="$INC/$1" n=0 c name rel commit ans
+  [ -f "$d/commit" ] && [ -d "$d/repo" ] || fail "tidak ada incoming '$id' (jalankan: skill-add <url> dulu; lihat: skill-add --list)"
+  is_tty || { echo "DITOLAK: --apply hanya berjalan di terminal interaktif. Jalankan sendiri, bukan lewat agen."; exit 3; }
+  commit="$(cat "$d/commit")"; c="$(wc -l < "$d/skills.lst" | tr -d ' ')"
+  head -n 3 "$d/report.txt"; grep -E '^  [!i] ' "$d/report.txt" | head -12
+  printf 'Pasang %s skill dari %s (commit %s) ke gudang? [y/N] ' "$c" "$id" "$commit"
+  read -r ans
+  case "$ans" in y|Y) ;; *) echo "dibatalkan."; exit 1 ;; esac
+  touch "$MANIFEST"; mkdir -p "$LIB"
+  while IFS="$(printf '\t')" read -r name rel; do
+    if [ -e "$LIB/$name" ]; then echo "  = $name sudah ada, dilewati"; continue; fi
+    cp -r "$d/repo/$rel" "$LIB/$name"; rm -rf "$LIB/$name/.git"
+    printf '%s\t%s\t%s\t%s\n' "$name" "$id" "$rel" "$commit" >> "$MANIFEST"
+    n=$((n+1)); echo "  + $name"
+  done < "$d/skills.lst"
+  rm -rf "$d/repo"
+  echo "Dipasang ke gudang: $n skill (BELUM aktif). Aktifkan: skill-enable <skill> <mode>"
+}
+
+case "${1:-}" in
+  ""|-h|--help) usage 0 ;;
+  --list) ls "$INC" 2>/dev/null | while read -r i; do [ -f "$INC/$i/commit" ] && echo "$i  commit $(cat "$INC/$i/commit")  $( [ -d "$INC/$i/repo" ] && echo menunggu-apply || echo terpasang)"; done ;;
+  --discard) [ -n "${2:-}" ] || usage; rm -rf "$INC/${2:?}"; echo "dibuang: $2" ;;
+  --apply) [ -n "${2:-}" ] || usage; cmd_apply "$2" ;;
+  -*) usage ;;
+  *) cmd_stage "$1" ;;
+esac

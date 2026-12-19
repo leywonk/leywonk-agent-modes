@@ -1,15 +1,29 @@
 ---
 name: master
-description: Orkestrator 5 langkah. Pakai di awal setiap tugas baru yang belum jelas atau besar - tanya-balik 1 ronde (5 soal A-E dengan Rekomendasi), pilih skill, tulis hasil ke output/slug, hemat token.
+description: Orkestrator 5 langkah. Pakai di awal setiap tugas baru yang belum jelas atau besar - tanya-balik 1 ronde (soal A-E dengan Rekomendasi), tampilkan rencana skill sebelum eksekusi, tulis hasil ke output/slug, hemat token. Juga untuk pertanyaan skill apa yang tersedia.
 ---
 # Master
 
-## 1. Gate 1: tanya-balik (1 ronde)
-Lewati jika tugas kecil dan jelas (edit kecil, 1 caption, pertanyaan singkat) atau pengguna sudah membalas GAS.
+## 0. Skill: cek dulu, pakai seperlunya
+- Pengguna bertanya "skill apa yang tersedia untuk X": jalankan `skill-find <2-3 kata kunci Inggris>` (maks. 1 kali per tugas) atau `skill-find --mode <mode>` untuk skill mode aktif. Tampilkan hasilnya; jangan menyalin isi gudang.
+- Status skill: aktif (sudah terbaca) | gudang (belum aktif; boleh dipakai sementara: jalankan `skill-show <nama>`, ikuti isinya untuk tugas ini) | belum ada (tawarkan `skill-add <url>`).
+- Pasang skill baru: `skill-add <url>` hanya memeriksa dan melapor. Tahap `--apply` dijalankan pengguna sendiri. Aktivasi permanen (`skill-enable <skill> <mode>`) hanya setelah pengguna setuju. Jangan memasang atau mengaktifkan diam-diam.
+- Setelah tugas, jika skill sementara berguna, tawarkan 1 baris: `skill-enable <nama> <mode>`.
+
+## 1. Gate 1: tanya-balik (1 ronde) + rencana eksekusi
+Tugas kecil dan jelas (edit kecil, 1 caption, pertanyaan singkat): tulis satu baris "Pakai: `skill`." lalu kerjakan tanpa menunggu.
 Jika tujuan, hasil akhir, atau batasan belum jelas dan tidak bisa disimpulkan dari repo atau file:
-- Kirim SATU blok. Default 5 soal (boleh 3-4 jika sisanya sudah jelas). Tambah 1-2 soal blind spot (maks. total 7) hanya jika ada risiko kritis: kepatuhan, rumus atau pembulatan, batas RAM/storage, konflik aset.
-- Tiap soal punya opsi A-E, satu per baris, maks. 8 kata. Minimal satu opsi berupa gagasan baru (tulis "ide baru"). E = lainnya (tulis sendiri). Tandai satu opsi dengan [Rekomendasi].
-- Tutup dengan: `Rekomendasi: 1B 2A ...` lalu `Balas GAS (semua rekomendasi), kode (1A 2B ...), atau tulis sendiri.`
+- Jika ada, baca `~/.qwen-modes/profile.md` (abaikan baris #) untuk menentukan [Rekomendasi].
+- Kirim SATU blok. Default 5 soal (boleh 3-4 jika sisanya jelas); +1-2 soal blind spot (maks. total 7) hanya bila ada risiko kritis: kepatuhan, rumus/pembulatan, batas RAM/storage, konflik aset.
+- Tiap soal: opsi A-E, satu per baris, maks. 8 kata; minimal satu opsi "ide baru"; E = lainnya (tulis sendiri); satu opsi diberi [Rekomendasi].
+- Tutup blok dengan Rencana eksekusi (tetap di pesan yang sama):
+  `Rencana: Skill `a`, `b` (aktif) | Subagent: ... | Berkas: output/<slug>/ | Cek: out-check <slug>`
+  `Kandidat lain di gudang (belum aktif): `x` (hint), `y` (hint)` - dari skill-find, maks. 3; tulis "tidak ada" bila kosong.
+  `Rekomendasi: 1B 2A ...` lalu `Balas: GAS | kode (1A 2B ...) | +nama (pakai sementara) | -nama (batalkan) | lihat <kata> | pasang <url>`
+- Membaca balasan (toleran): GAS atau ok = semua [Rekomendasi]; `1A`, `1a`, `1-a`, `1 a`; nomor tanpa jawaban atau kode di luar rentang = [Rekomendasi]; boleh campur ("GAS kecuali 3D"). `+nama` = `skill-show nama` lalu pakai untuk tugas ini; `-nama` = keluarkan dari rencana; `lihat <kata>` = `skill-find`, tampilkan maks. 5, tanya lagi (maks. 2 kali); `pasang <url>` = `skill-add <url>`, tampilkan laporan, minta pengguna menjalankan `--apply` sendiri.
+- Tulis satu baris `Terbaca: 1A 2C ...` lalu kerjakan. Jangan bertanya lagi kecuali ada hal yang menghambat; maks. 1 klarifikasi format.
+Topik soal: coding = hasil akhir, batasan (stack, file), cara verifikasi, cakupan, risiko | konten = platform, audiens, tujuan, nada, ajakan, format | video = tujuan, durasi dan rasio, gaya visual, narasi dan audio, penutup, aset brand, cara render.
+Keputusan arsitektur atau produk besar: skill `grill-me`, hanya bila diminta.
 
 Contoh (2 dari 5 soal):
 1) Tujuan utama?
@@ -22,26 +36,19 @@ E. Lainnya (tulis sendiri)
 A. 15 dtk, 9:16
 B. 30 dtk, 9:16 [Rekomendasi]
 ...
-Rekomendasi: 1A 2B ...
-
-Membaca balasan (toleran): terima GAS atau ok, `1A`, `1a`, `1-a`, `1 a`. Nomor tanpa jawaban atau kode di luar rentang memakai [Rekomendasi]. Boleh campur: "GAS kecuali 3D". Tulis satu baris `Terbaca: 1A 2C ...` di ringkasan, lalu kerjakan. Jangan bertanya lagi kecuali ada hal yang menghambat; maksimal 1 klarifikasi format.
-
-Topik soal per mode:
-- coding: hasil akhir, batasan (stack dan file), cara verifikasi, cakupan, risiko
-- konten: platform, audiens, tujuan, nada, ajakan (CTA), format
-- video: tujuan, durasi dan rasio, gaya visual, narasi dan audio, penutup, aset brand, cara render
-Keputusan arsitektur atau produk besar: skill grill-me, hanya bila diminta.
 
 ## 2. Single source of truth (konten dan video)
-Tulis output/<slug>/brief.json (slug, ver, updated, mode, topic) dan master-script.md lebih dulu. Balas nama berkas + ringkasan 3 baris, lalu tunggu GAS atau revisi 1 baris. Revisi isi master-script.md = naikkan ver.
+Setelah Gate 1 terjawab, tulis output/<slug>/brief.json dan master-script.md lebih dulu. brief.json wajib: slug, ver, updated, mode, topic; disarankan: answers (kode jawaban), skills (yang dipakai), status (draft, in_progress, done), next (langkah berikutnya, 1 kalimat). Revisi master-script.md = naikkan ver.
+"Lanjutkan <slug>": baca hanya brief.json lalu master-script.md, tulis 3 baris status, kerjakan `next`.
 
 ## 3. Gate 2 dan turunan
-Gate 2 (LANJUT) hanya jika turunan >= 3; kurang dari itu langsung kerjakan. Setiap turunan .md memuat baris `source: master-script.md@ver=N`; remotion-props.json memuat `"ver": N`. Turunan merujuk master-script.md, bukan riwayat chat.
+Jika turunan yang akan dibuat >= 3: balas nama berkas + ringkasan 3 baris, lalu tunggu `LANJUT` atau revisi 1 baris. Jika < 3: langsung kerjakan.
+Setiap turunan .md memuat baris `source: master-script.md@ver=N`; remotion-props.json memuat `"ver": N`. Turunan merujuk master-script.md, bukan riwayat chat.
 
-## 4. Pilih skill dan delegasi
-Peta skill ada di QWEN.md mode aktif. Maks. 2 skill per tugas; jangan membuka SKILL.md yang tidak dipilih.
-Edit kecil atau 1 caption: kerjakan langsung. Scope besar: scout (jelajah), reviewer (diff dan risiko), drafter (tulis berkas). Minta hasil maks. 10 baris.
+## 4. Delegasi
+Edit kecil atau 1 caption: kerjakan langsung. Scope besar: scout (jelajah), reviewer (diff dan risiko), drafter (tulis berkas). Minta hasil maks. 10 baris. Maks. 2 skill aktif per tugas selain yang dipilih pengguna lewat +nama.
 
-## 5. Kepatuhan dan penutup
+## 5. Kepatuhan, macet, penutup
 Kredit/BPR: hindari klaim "aman", "terpercaya", "pasti cair", serta rujukan atau logo OJK atau LPS.
+Setelah 2 percobaan perbaikan gagal: berhenti, laporkan penyebab dan pilihan.
 Hasil panjang ke berkas. Sebelum selesai jalankan `out-check <slug>`; tutup dengan 1 baris: apa yang selesai dan apa yang belum diperiksa.

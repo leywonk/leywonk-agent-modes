@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# skill-enable <skill> <mode|global>   aktifkan skill (ubah modes.conf, cadangan .bak, lalu mode sync)
+set -u
+. "$(dirname "$(readlink -f "$0")")/leywonk-lib.sh"
+load_conf
+s="${1:-}"; m="${2:-}"
+[ -n "$s" ] && [ -n "$m" ] || { echo "USAGE: skill-enable <skill> <mode|global>   (mode: global $MODES)"; exit 1; }
+case "$s" in */*|*..*) echo "nama skill tidak valid"; exit 1 ;; esac
+[ -f "$LIB/$s/SKILL.md" ] || { echo "skill '$s' tidak ada di gudang. Cari: skill-find <kata>  |  pasang: skill-add <url>"; exit 1; }
+if [ "$m" != global ] && ! valid_mode "$m"; then echo "mode tidak dikenal: $m (tersedia: global $MODES)"; exit 1; fi
+var="$(conf_var_for "$m")"; cur="$(conf_get "$CONF/modes.conf" "$var")"
+case " $cur " in *" $s "*) echo "'$s' sudah aktif di $m."; exit 0 ;; esac
+cp "$CONF/modes.conf" "$CONF/modes.conf.bak"
+conf_set "$CONF/modes.conf" "$var" "$cur $s"
+n=$(echo "$cur $s" | wc -w | tr -d ' ')
+echo "ok: '$s' ditambahkan ke $m ($var). Perkiraan +$(( $(fm_bytes "$LIB/$s/SKILL.md") / 4 )) token deskripsi. Cadangan: modes.conf.bak"
+[ "$m" != global ] && [ "$n" -gt 10 ] && echo "peringatan: mode $m kini punya $n skill (disarankan <= 10; makin banyak, makin besar peluang salah pilih)."
+"$(dirname "$(readlink -f "$0")")/mode" sync | tail -2
+echo "Buka sesi baru agen (qwen/opencode) agar skill terbaca."

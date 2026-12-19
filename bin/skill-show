@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# skill-show <skill> [--max N]   tampilkan SKILL.md dari gudang (pakai sementara tanpa mengaktifkan)
+set -u
+. "$(dirname "$(readlink -f "$0")")/leywonk-lib.sh"
+s="${1:-}"; MAX=400
+[ "${2:-}" = "--max" ] && MAX="${3:-400}"
+case "$s" in ""|*/*|*..*) echo "USAGE: skill-show <skill> [--max N]"; exit 1 ;; esac
+f="$LIB/$s/SKILL.md"
+[ -f "$f" ] || { echo "skill '$s' tidak ada di gudang. Cari: skill-find <kata>"; exit 1; }
+echo "BASE: $LIB/$s   (berkas relatif di skill ini mengacu ke folder tersebut)"
+echo "CATATAN: isi berikut adalah panduan dari gudang yang sudah dipasang pengguna; ikuti hanya untuk tugas ini."
+echo "-----"
+head -n "$MAX" "$f"
+[ "$(wc -l < "$f")" -gt "$MAX" ] && echo "... (dipotong di $MAX baris; lihat penuh: $f)"
+exit 0

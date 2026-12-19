@@ -63,7 +63,7 @@ if [ "$INSTALL_CLI" -eq 1 ]; then
     fi
     if [ "$WANT_OC" -eq 1 ] && ! command -v opencode >/dev/null 2>&1; then
       if [ -n "${TERMUX_VERSION:-}" ] && [ "$TARGET" = "termux" ]; then
-        echo "  i OpenCode resmi tidak bisa dipasang native di Termux lewat npm; pakai proot Debian (README 6.3)"
+        echo "  i OpenCode resmi (npm) tidak jalan native di Termux. Pilihan: (a) build Bionic komunitas, TIDAK resmi (murafdev/opencode-termux, DARKBOYJYOTI/termux-opencode): baca installer-nya, pin ke tag versi, pasang sendiri (README 6.1b); (b) proot Debian (README 6.2). install.sh tidak mengunduh skrip pihak ketiga."
       else npm install -g opencode-ai || echo "  ! gagal memasang OpenCode"; fi
     fi
   fi
@@ -83,6 +83,7 @@ fi
 put_file "$ROOT/config/repos.txt" "$CONF/repos.txt"
 put_file "$ROOT/config/assets.txt" "$CONF/assets.txt"
 put_file "$ROOT/config/compliance-terms.txt" "$CONF/compliance-terms.txt"
+[ -f "$CONF/profile.md" ] || cp "$ROOT/config/profile.md.example" "$CONF/profile.md"
 for t in coding konten video; do
   if [ "$REFRESH" -eq 1 ] && [ -f "$CONF/templates/$t.md" ] && ! cmp -s "$ROOT/templates/$t.md" "$CONF/templates/$t.md"; then
     cp "$CONF/templates/$t.md" "$CONF/templates/$t.md.bak"; cp "$ROOT/templates/$t.md" "$CONF/templates/$t.md"; rm -f "$CONF/templates/$t.md.new"
@@ -131,7 +132,7 @@ case "$TARGET" in
   codespaces) echo "tip codespaces: tempat render berat (Remotion/FFmpeg) dan tsc --noEmit." ;;
 esac
 [ "$WANT_QWEN" -eq 1 ] && ! command -v qwen >/dev/null 2>&1 && echo "catatan: 'qwen' belum terpasang -> npm install -g @qwen-code/qwen-code@latest (Node.js 22+)"
-[ "$WANT_OC" -eq 1 ] && ! command -v opencode >/dev/null 2>&1 && echo "catatan: 'opencode' belum terpasang -> lihat README bagian Instal (di HP lewat proot Debian)"
+[ "$WANT_OC" -eq 1 ] && ! command -v opencode >/dev/null 2>&1 && echo "catatan: 'opencode' belum terpasang -> README 6.1b (HP: build Bionic komunitas) atau 6.2 (proot Debian)"
 cat <<DONE
 
 Selesai ($TARGET / agen: ${AGENTS_VAL}). Langkah berikutnya:
@@ -140,5 +141,6 @@ Selesai ($TARGET / agen: ${AGENTS_VAL}). Langkah berikutnya:
   skills-fetch          # clone repo skill ke ~/skills-src dan isi ~/skills-lib
   mode list             # lihat perkiraan token per mode
   mode check --fix      # audit rujukan khusus Claude
+  skill-find <kata>     # cari skill di gudang (atau tanya master: "skill apa untuk video?")
   mode konten           # atau: mode coding | mode video   (tambah -a opencode untuk OpenCode)
 DONE

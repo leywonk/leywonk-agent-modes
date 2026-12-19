@@ -47,6 +47,10 @@ for k in ("slug", "updated", "topic"):
 if b["mode"] not in ("coding", "konten", "video"): bad("mode harus coding, konten, atau video")
 if b["slug"] != slug: bad("slug di brief.json ('%s') berbeda dari nama folder ('%s')" % (b["slug"], slug))
 if "needs_review" in b and not isinstance(b["needs_review"], bool): bad("needs_review harus boolean")
+if "answers" in b and not isinstance(b["answers"], (dict, str)): bad("answers harus objek atau string")
+if "status" in b and b["status"] not in ("draft", "in_progress", "done"): bad("status harus draft, in_progress, atau done")
+if "next" in b and not isinstance(b["next"], str): bad("next harus string")
+if "skills" in b and not (isinstance(b["skills"], list) and all(isinstance(x, str) for x in b["skills"])): bad("skills harus array string")
 rp = os.path.join(d, "remotion-props.json")
 if os.path.isfile(rp):
     r = json.load(open(rp, encoding="utf-8"))
