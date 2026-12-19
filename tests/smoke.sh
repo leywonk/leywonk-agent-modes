@@ -83,7 +83,7 @@ printf 'source: master-script.md@ver=2\nLayanan ini AMAN dan pasti cair\n' > "$D
 nchk "kata terlarang ditolak (huruf besar)" out-check uji
 printf 'source: master-script.md@ver=2\nkeamanan data\n' > "$D/ig-caption.md"
 chk "kata utuh: 'keamanan' lolos" out-check uji
-printf 'source: master-script.md@ver=2\ntoken ghp_abcdefghijklmnopqrstuvwxyz0123\n' > "$D/ig-caption.md"
+printf 'source: master-script.md@ver=2\ntoken DUMMY_TOKEN_EXAMPLE\n' > "$D/ig-caption.md"
 nchk "rahasia terdeteksi" out-check uji
 printf 'source: master-script.md@ver=2\nok\n' > "$D/ig-caption.md"
 printf '{"ver":1}\n' > "$D/remotion-props.json"
