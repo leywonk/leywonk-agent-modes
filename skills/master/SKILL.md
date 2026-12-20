@@ -40,8 +40,7 @@ B. 30 dtk, 9:16 [Rekomendasi]
 
 ## 2. Single source of truth (konten dan video)
 Setelah Gate 1 terjawab, tulis output/<slug>/brief.json dan master-script.md lebih dulu. brief.json wajib: slug, ver, updated, mode, topic; disarankan: answers (kode jawaban), skills (yang dipakai), status (draft, in_progress, done), next (langkah berikutnya, 1 kalimat). Revisi master-script.md = naikkan ver.
-Contoh brief.json (nilai `mode` PERSIS coding, konten, atau video, huruf kecil, bukan judul template; `updated` = hasil `date +%F`; `status` = done bila sudah selesai):
-{"slug":"bayar-tepat-waktu","ver":1,"updated":"2026-12-20","mode":"konten","topic":"Promosi pembayaran tepat waktu","answers":"1A 2B","skills":["yt-script"],"status":"draft","next":"buat turunan"}
+Buat brief.json dengan perintah (jangan menulis manual): `brief new <slug> <mode> "<topik>" --answers "<kode>" --skills a,b` (mode persis coding, konten, atau video). Revisi master-script.md: `brief bump <slug>`; selesai: `brief done <slug>`. Bila perintah tak tersedia, tulis manual: mode persis coding/konten/video (huruf kecil), updated dari `date +%F`, status done bila selesai.
 "Lanjutkan <slug>": baca hanya brief.json lalu master-script.md, tulis 3 baris status, kerjakan `next`.
 
 ## 3. Gate 2 dan turunan

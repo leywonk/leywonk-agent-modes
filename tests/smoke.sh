@@ -249,10 +249,49 @@ skill-rm relfix konten >/dev/null 2>&1
 # instruksi master dan kontrak
 chk "master: wajib skill-find, dilarang menebak lewat ls" grep -q 'WAJIB memakai skill-find' "$HOME/skills-lib/master/SKILL.md"
 chk "master: kandidat hanya status gudang" grep -q 'HANYA skill berstatus `gudang`' "$HOME/skills-lib/master/SKILL.md"
-chk "master: contoh brief.json dengan mode persis" grep -q '"mode":"konten"' "$HOME/skills-lib/master/SKILL.md"
+chk "master: membuat brief.json lewat brief new" grep -q 'brief new' "$HOME/skills-lib/master/SKILL.md"
 chk "master: out-check wajib PASS, tidak diganti buatan sendiri" grep -q 'dilarang mengganti out-check' "$HOME/skills-lib/master/SKILL.md"
 chk "master: dilarang mengarang manfaat/syarat produk" grep -q 'TIDAK boleh mengarang manfaat' "$HOME/skills-lib/master/SKILL.md"
 chk "kontrak butir 4: tidak mengarang manfaat produk" grep -q 'manfaat atau syarat produk' "$HOME/.qwen/QWEN.md"
+
+echo "== brief dan home"
+BO="$T/bo"; mkdir -p "$BO"
+chk "brief new membuat brief.json valid" bash -c 'OUTPUT_ROOT="$0" brief new bayar-tepat konten "Topik uji" --answers "1A 2B" --skills ig-plan,yt-script >/dev/null' "$BO"
+chk "brief.json hasil brief new lolos out-check" bash -c 'OUTPUT_ROOT="$0" out-check bayar-tepat >/dev/null 2>&1' "$BO"
+chk "brief new: mode persis konten + skills array" python3 -c 'import json,sys;d=json.load(open(sys.argv[1]));sys.exit(0 if d["mode"]=="konten" and d["skills"]==["ig-plan","yt-script"] and d["status"]=="draft" and d["ver"]==1 else 1)' "$BO/bayar-tepat/brief.json"
+nchk "brief new menolak mode judul-template" bash -c 'OUTPUT_ROOT="$0" brief new uji-mode "KONTEN IG" "t"' "$BO"
+nchk "brief new menolak slug tidak valid" bash -c 'OUTPUT_ROOT="$0" brief new "Promo Bayar" konten "t"' "$BO"
+nchk "brief new menolak topik kosong" bash -c 'OUTPUT_ROOT="$0" brief new uji-topik konten ""' "$BO"
+nchk "brief new tidak menimpa yang sudah ada" bash -c 'OUTPUT_ROOT="$0" brief new bayar-tepat konten "lain"' "$BO"
+OUTPUT_ROOT="$BO" brief bump bayar-tepat >/dev/null 2>&1
+chk "brief bump: ver 2 dan status in_progress" python3 -c 'import json,sys;d=json.load(open(sys.argv[1]));sys.exit(0 if d["ver"]==2 and d["status"]=="in_progress" else 1)' "$BO/bayar-tepat/brief.json"
+printf 'naskah\n' > "$BO/bayar-tepat/master-script.md"; printf 'source: master-script.md@ver=1\nisi\n' > "$BO/bayar-tepat/ig.md"
+nchk "setelah bump, turunan ver lama dianggap basi" bash -c 'OUTPUT_ROOT="$0" out-check bayar-tepat >/dev/null 2>&1' "$BO"
+printf 'source: master-script.md@ver=2\nisi\n' > "$BO/bayar-tepat/ig.md"
+chk "turunan diperbarui ke ver 2: PASS" bash -c 'OUTPUT_ROOT="$0" out-check bayar-tepat >/dev/null 2>&1' "$BO"
+OUTPUT_ROOT="$BO" brief done bayar-tepat >/dev/null 2>&1
+chk "brief done: status done" python3 -c 'import json,sys;d=json.load(open(sys.argv[1]));sys.exit(0 if d["status"]=="done" and d["next"]=="" else 1)' "$BO/bayar-tepat/brief.json"
+chk "brief show menampilkan isi" bash -c 'OUTPUT_ROOT="$0" brief show bayar-tepat | grep -q "\"slug\": \"bayar-tepat\""' "$BO"
+# home
+out="$(REPO="$ROOT" home --status 2>&1)"
+echo "$out" | grep -q 'Leywonk Agent Modes' && echo "$out" | grep -q '^Skill ' && echo "$out" | grep -q '^Repo ' && ok "home --status menampilkan ringkasan" || bad "home --status ($out)"
+out="$(REPO="$ROOT" home </dev/null 2>&1)"; echo "$out" | grep -q 'hanya status' && ok "home non-interaktif: hanya status" || bad "home non-interaktif"
+nchk "home menolak opsi tidak dikenal" home --ngawur
+out="$(PTYIN=$'4\nremotion\n\n0' REPO="$ROOT" ptyrun home 2>&1)"; echo "$out" | grep -q 'remotion-best' && ok "home menu 4: cari skill" || bad "home cari skill"
+out="$(PTYIN=$'4\n$(rm -rf x)\n\n0' REPO="$ROOT" ptyrun home 2>&1)"; echo "$out" | grep -q 'kata kunci tidak valid' && ok "home menolak masukan berbahaya" || bad "home validasi masukan"
+out="$(PTYIN=$'5\n\n0' REPO="$ROOT" ptyrun home 2>&1)"; echo "$out" | grep -q 'Proyek output' && ok "home menu 5: daftar output" || bad "home output"
+# home: repo push dengan konfirmasi
+git init -q --bare "$T/hr.git"; git clone -q "$T/hr.git" "$T/hrepo" 2>/dev/null
+( cd "$T/hrepo" && git config user.email t@t && git config user.name t && git checkout -q -b main && echo a > a && git add -A && git commit -qm a && git push -q -u origin main 2>/dev/null; echo b > b && git add -A && git commit -qm b )
+PTYIN=$'8\nc\nn\n\n0' REPO="$T/hrepo" ptyrun home >/dev/null 2>&1
+test "$(git -C "$T/hr.git" rev-list --count main)" = "1" && ok "home push: jawab n tidak mengirim" || bad "home push n"
+PTYIN=$'8\nc\ny\n\n0' REPO="$T/hrepo" ptyrun home >/dev/null 2>&1
+test "$(git -C "$T/hr.git" rev-list --count main)" = "2" && ok "home push: jawab y mengirim" || bad "home push y"
+chk "home mencatat aksi ke home.log" grep -q 'repo push' "$HOME/.qwen-modes/home.log"
+# autostart idempoten
+home --autostart on >/dev/null; home --autostart on >/dev/null
+test "$(grep -c 'leywonk-home >>>' "$HOME/.bashrc")" = "1" && ok "autostart on idempoten (1 blok)" || bad "autostart on"
+home --autostart off >/dev/null; ! grep -q 'leywonk-home' "$HOME/.bashrc" && ok "autostart off menghapus blok" || bad "autostart off"
 
 echo
 echo "HASIL: $PASS lulus, $FAIL gagal"

@@ -142,5 +142,6 @@ Selesai ($TARGET / agen: ${AGENTS_VAL}). Langkah berikutnya:
   mode list             # lihat perkiraan token per mode
   mode check --fix      # audit rujukan khusus Claude
   skill-find <kata>     # cari skill di gudang (atau tanya master: "skill apa untuk video?")
+  home                  # menu awal: status + menu angka (home --autostart on = status saat Termux dibuka)
   mode konten           # atau: mode coding | mode video   (tambah -a opencode untuk OpenCode)
 DONE

@@ -105,7 +105,9 @@ bin/skill-show             tampilkan SKILL.md dari gudang (pakai sementara)
 bin/skill-add              pasang skill baru: clone, pindai, laporan, lalu --apply (interaktif)
 bin/skill-enable           aktifkan skill ke sebuah mode (ubah modes.conf)
 bin/skill-rm               nonaktifkan skill (--purge: hapus dari gudang)
-bin/leywonk-lib.sh         fungsi bersama (di-source oleh skill-*)
+bin/brief                  buat/naikkan/selesaikan brief.json tanpa salah isi (0-token)
+bin/home                   menu awal Termux: status + menu angka (tanpa server)
+bin/leywonk-lib.sh         fungsi bersama (di-source oleh skill-*, brief, home)
 skills/master/SKILL.md     gatekeeper
 agents/                    scout.md, reviewer.md, drafter.md (format Qwen Code)
 agents-opencode/           scout.md, reviewer.md, drafter.md (format OpenCode: mode: subagent + permission)
@@ -117,7 +119,7 @@ config/                    modes.conf.example, repos.txt, assets.txt, compliance
 
 ### Di perangkatmu setelah dipasang
 ```
-~/bin/                     mode, mode-check, out-check, skills-fetch, assets-get, skill-find, skill-show, skill-add, skill-enable, skill-rm
+~/bin/                     mode, mode-check, out-check, skills-fetch, assets-get, skill-find, skill-show, skill-add, skill-enable, skill-rm, brief, home
 ~/.qwen-modes/             modes.conf, repos.txt, assets.txt, compliance-terms.txt, profile.md, templates/, sources.tsv, incoming/
 ~/skills-lib/              gudang skill (master + hasil skills-fetch)
 ~/skills-src/              hasil clone mentah repo GitHub
@@ -193,6 +195,7 @@ tugas ──► kecil & jelas? ──ya──► "Pakai: `skill`" (1 baris) ─�
      master-script.md  naskah/rancangan utama
    ```
    Nilai wajib: `mode` **persis** `coding`, `konten`, atau `video` (huruf kecil, bukan judul template); `updated` berformat `YYYY-MM-DD` (hasil `date +%F`); `slug` sama dengan nama folder.
+   Cara membuatnya: `brief new bayar-tepat-waktu konten "Promosi pembayaran tepat waktu" --answers "1A 2B" --skills yt-script` (tervalidasi, `updated` otomatis hari ini). `brief bump <slug>` menaikkan `ver` saat naskah direvisi, `brief done <slug>` menandai selesai, `brief show <slug>` menampilkan isinya.
    Kunci opsional di `brief.json` untuk melanjutkan sesi: `answers` (kode jawaban), `skills` (yang dipakai), `status` (`draft`, `in_progress`, `done`), `next` (langkah berikutnya, 1 kalimat).
 5. **Gate 2**: bila akan ada 3 turunan atau lebih, agen berhenti dan membalas nama berkas + ringkasan 3 baris. Balas `LANJUT`, atau tulis revisi 1 baris. Bila kurang dari 3, ia langsung mengerjakan.
 6. Turunan dibuat (`ig-carousel.md`, `yt-shorts.md`, `remotion-props.json`, ...), masing-masing merujuk `master-script.md` dan versinya.
@@ -238,6 +241,29 @@ $ skill-find video
 **Pembaruan skill.** `skills-fetch` memasukkan skill baru langsung, tetapi pembaruan skill yang sudah ada **tidak menimpa diam-diam**: bila isinya berubah di sumbernya, ia ditahan dan ditampilkan dengan ringkasan diff. Terapkan sendiri dengan `skills-fetch --apply-updates` (interaktif). Perubahan yang hanya di berkas lain (mis. README) tidak menahan apa pun.
 
 **Model keamanan (jujur).** Skill adalah instruksi dan skrip yang dijalankan dengan izin agen, jadi sumber yang tidak dikenal berisiko. Pengamannya berlapis: hanya github.com; laporan pemindaian sebelum pasang; skill baru tidak otomatis aktif; kontrak melarang agen memasang atau mengaktifkan diam-diam dan menganggap isi luar sebagai data, bukan perintah. Batas terminal interaktif adalah pengaman terhadap ketidaksengajaan, **bukan** batas keamanan mutlak: jangan menjalankan Qwen dalam mode persetujuan otomatis (yolo) bila memasang skill dari sumber yang tidak kamu kenal, dan baca `SKILL.md` serta berkas skripnya sendiri. Pemindaian pola hanya jaring pengaman; ia tidak menjamin sebuah skill aman.
+
+### 5.5 Menu awal Termux (`home`)
+`home` menampilkan status singkat lalu menu angka yang mudah diketuk di HP:
+```
+== Leywonk Agent Modes ==
+Agen   : qwen opencode | aktif sesi ini: qwen
+Node   : v24.24.0
+Skill  : 239 di gudang | aktif per mode: coding ~403tok konten ~938tok video ~664tok
+Repo   : main | commit belum dipush: 0 | berkas berubah: 0
+Output : 3 proyek | terbaru: promo-bayar-tepat-waktu
+
+ 1 Konten   2 Video   3 Coding
+ 4 Cari skill   5 Output   6 Cek sistem
+ 7 Update skill   8 Repo (git)
+ 9 Ganti agen (sekarang: otomatis)   0 Keluar
+```
+Menu 1-3 membuka mode (agen sesuai pilihan 9), 4 menjalankan `skill-find`, 5 menampilkan proyek output beserta hasil `out-check` (PASS/FAIL), 6 menjalankan `mode doctor` dan `mode check`, 7 menjalankan `skills-fetch` (pembaruan tertahan bisa langsung ditinjau dan diterapkan), 8 menampilkan status repo atau `pull`/`push`.
+
+Pengaman: setiap aksi adalah perintah tetap (tidak ada shell mentah), masukan kata kunci divalidasi, `pull`, `push`, dan penerapan pembaruan skill meminta konfirmasi `y/N` (push menampilkan dulu commit yang akan dikirim), dan aksi tercatat di `~/.qwen-modes/home.log`. `home` tidak memakai server dan tidak membuka port.
+
+Autostart: `home --autostart on` menambahkan blok bertanda ke `~/.bashrc` yang **hanya menampilkan status** saat Termux dibuka dan tidak pernah menahan shell; menu dibuka dengan mengetik `home`. Matikan dengan `home --autostart off` atau buat berkas `~/.qwen-modes/no-home`. `home --status` aman dipakai di skrip karena tidak interaktif.
+
+Rencana tahap berikutnya (belum dibuat): dashboard HTML lokal dengan server Python yang hanya mendengarkan `127.0.0.1`, token acak per sesi, daftar aksi yang diizinkan, dan konfirmasi dua langkah untuk aksi sensitif. Perlu diingat agen yang berjalan di HP yang sama pada prinsipnya bisa membaca token di disk, jadi dashboard bukan batas keamanan terhadap agen; itu tetap diatur oleh mode persetujuan agen.
 
 ---
 
@@ -402,6 +428,8 @@ Maksimal 15 baris preferensi tetap (platform, rasio video, nada, durasi favorit,
 | `mode list` | jumlah skill dan perkiraan token per mode |
 | `mode check [--fix]` | audit skill aktif; exit 1 bila perlu tindakan |
 | `mode check --code [dir]` | `node --check` + validasi JSON (0 token) |
+| `home [--status\|--autostart on\|off]` | menu awal: status (agen, Node, skill, repo, output) lalu menu angka; `--status` hanya status; `--autostart on` menampilkan status ringkas saat Termux dibuka |
+| `brief new\|bump\|done\|show` | kelola `output/<slug>/brief.json` (lihat 5.1); `brief new <slug> <mode> "<topik>" [--answers ...] [--skills a,b]` |
 | `out-check <slug> [--no-compliance]` | gate output konten/video/coding |
 | `skills-fetch [filter] [--apply-updates]` | clone repo skill; skill baru langsung masuk, pembaruan skill lama ditahan; `--apply-updates` (interaktif) menerapkannya |
 | `assets-get <nama\|url> [subfolder...]` | ambil aset ke `~/assets-ref` |
@@ -475,7 +503,7 @@ Urut dari dampak terbesar:
 | PERHATIAN: ada N skill asli di `~/.qwen/skills` | skill lama masih aktif di semua mode; `mode import` memindahkannya ke gudang |
 | Symlink gagal / skill tidak terbaca | berkas ada di `~/storage/...`; pindahkan ke `~` |
 | `mode check`: `menyebut 'X' tapi tidak aktif` | tambahkan X ke `SKILLS_<mode>` lalu `mode sync`, atau hapus sebutannya dari template |
-| `out-check`: mode harus persis coding, konten, atau video | model menyalin judul template; ubah `"mode"` di `brief.json` menjadi `konten`/`video`/`coding`. Instruksi `master` sudah memuat contoh yang benar |
+| `out-check`: mode harus persis coding, konten, atau video | `brief.json` ditulis manual dan salah; buat ulang dengan `brief new ...` atau perbaiki `"mode"`. Instruksi `master` kini memakai `brief new` |
 | `out-check` exit 2 | `compliance-terms.txt` tidak ada/kosong atau `python3` tidak terpasang; perbaiki, jangan pakai `--no-compliance` kecuali sengaja |
 | `out-check`: versi basi | turunan belum diperbarui setelah `ver` naik; perbarui baris `source: master-script.md@ver=N` dan isinya |
 | `mode doctor`: symlink asing | sisa skema lama; `mode sync --prune` (hanya menghapus link, bukan isi skill) |

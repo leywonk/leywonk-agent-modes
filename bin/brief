@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+# brief new <slug> <mode> "<topik>" [--answers "1A 2B"] [--skills a,b]   buat output/<slug>/brief.json (0-token, tervalidasi)
+# brief bump <slug>    naikkan ver (revisi naskah) + updated hari ini + status in_progress
+# brief done <slug>    tandai selesai (status done)
+# brief show <slug>    tampilkan brief.json
+set -u
+. "$(dirname "$(readlink -f "$0")")/leywonk-lib.sh"
+usage() { sed -n '2,5p' "$0" | sed 's/^# //'; exit "${1:-1}"; }
+die() { echo "GAGAL: $*"; exit 1; }
+command -v python3 >/dev/null 2>&1 || die "python3 belum terpasang (pkg install python)"
+cmd="${1:-}"; [ -n "$cmd" ] || usage; shift || true
+valid_slug() { printf '%s' "$1" | grep -qE '^[a-z0-9]+(-[a-z0-9]+)*$' && [ "${#1}" -le 60 ]; }
+find_dir() { # slug -> jalur folder output/<slug> yang sudah ada
+  local base
+  for base in "${OUTPUT_ROOT:-}" "$PWD/output" "$WORK/konten/output" "$WORK/video/output" "$WORK/coding/output"; do
+    [ -n "$base" ] && [ -d "$base/$1" ] && { echo "$base/$1"; return 0; }
+  done
+  return 1
+}
+case "$cmd" in
+  new)
+    slug="${1:-}"; mode="${2:-}"; topic="${3:-}"; [ $# -ge 3 ] || usage; shift 3
+    answers=""; skills=""
+    while [ $# -gt 0 ]; do
+      case "$1" in --answers) answers="${2:-}"; shift 2 ;; --skills) skills="${2:-}"; shift 2 ;; *) die "opsi tidak dikenal: $1" ;; esac
+    done
+    valid_slug "$slug" || die "slug harus huruf kecil/angka dengan tanda hubung, maks. 60 (mis. promo-bayar-tepat-waktu)"
+    case "$mode" in coding|konten|video) ;; *) die "mode harus persis coding, konten, atau video (diberikan: '$mode')" ;; esac
+    [ -n "${topic// /}" ] && [ "${#topic}" -le 160 ] || die "topik wajib diisi (maks. 160 karakter)"
+    printf '%s' "$skills" | grep -qE '^[a-z0-9,-]*$' || die "--skills berisi nama skill dipisah koma (huruf kecil/angka/strip)"
+    if [ -n "${OUTPUT_ROOT:-}" ]; then base="$OUTPUT_ROOT"; elif [ -d "$PWD/output" ]; then base="$PWD/output"; else base="$WORK/$mode/output"; fi
+    d="$base/$slug"
+    [ ! -e "$d/brief.json" ] || die "$d/brief.json sudah ada; revisi dengan: brief bump $slug"
+    mkdir -p "$d"
+    python3 - "$d/brief.json" "$slug" "$mode" "$topic" "$answers" "$skills" <<'PY'
+import datetime, json, sys
+path, slug, mode, topic, answers, skills = sys.argv[1:7]
+d = {"slug": slug, "ver": 1, "updated": datetime.date.today().isoformat(), "mode": mode, "topic": topic}
+if answers: d["answers"] = answers
+if skills: d["skills"] = [x for x in skills.split(",") if x]
+d["status"] = "draft"; d["next"] = "tulis master-script.md"
+with open(path, "w", encoding="utf-8") as f:
+    json.dump(d, f, ensure_ascii=False, indent=2); f.write("\n")
+PY
+    echo "dibuat: $d/brief.json (ver=1, status=draft)"
+    echo "selanjutnya: tulis $d/master-script.md, lalu turunan dengan baris 'source: master-script.md@ver=1'" ;;
+  bump|done|show)
+    slug="${1:-}"; [ -n "$slug" ] || usage
+    d="$(find_dir "$slug")" || die "folder output/$slug tidak ditemukan"
+    [ -f "$d/brief.json" ] || die "$d/brief.json tidak ada (buat dulu: brief new ...)"
+    if [ "$cmd" = show ]; then cat "$d/brief.json"; exit 0; fi
+    python3 - "$d/brief.json" "$cmd" <<'PY'
+import datetime, json, sys
+path, op = sys.argv[1:3]
+d = json.load(open(path, encoding="utf-8"))
+if op == "bump":
+    d["ver"] = int(d.get("ver", 1)) + 1; d["updated"] = datetime.date.today().isoformat(); d["status"] = "in_progress"
+    d["next"] = "perbarui turunan ke ver=%d" % d["ver"]
+else:
+    d["status"] = "done"; d["next"] = ""; d["updated"] = datetime.date.today().isoformat()
+with open(path, "w", encoding="utf-8") as f:
+    json.dump(d, f, ensure_ascii=False, indent=2); f.write("\n")
+print("%s: ver=%s status=%s" % (op, d["ver"], d["status"]))
+PY
+    [ "$cmd" = bump ] && echo "perbarui setiap turunan: source: master-script.md@ver=$(python3 -c "import json,sys;print(json.load(open(sys.argv[1]))['ver'])" "$d/brief.json") (dan remotion-props.json \"ver\")" ;;
+  -h|--help) usage 0 ;;
+  *) usage ;;
+esac
