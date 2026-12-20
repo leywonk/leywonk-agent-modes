@@ -20,7 +20,7 @@ cat <<'USAGE'
 mode [-a qwen|opencode] <nama>   masuk ~/work/<nama>, pasang skill mode itu, jalankan agen
 mode [-a ...] here <nama>        pasang skill mode di folder SAAT INI (mis. repo), jalankan agen
 mode [-a ...] safe               kuota mepet: hanya skill SAFE (default: master), folder netral
-mode sync [--reset]              segarkan skill global + folder mode (--reset: ganti QWEN.md/AGENTS.md mode dengan template, cadangan .bak)
+mode sync [--reset] [--prune]              segarkan skill global + folder mode (--reset: ganti QWEN.md/AGENTS.md mode dengan template, cadangan .bak)
 mode import [folder]             kumpulkan skill ke gudang (default: folder skill global tiap agen dipindah)
 mode list                        ringkasan skill dan perkiraan token per mode
 mode check [--fix]               audit skill aktif (path/tool Claude, perintah kurang); exit 1 jika perlu tindakan
@@ -150,9 +150,29 @@ apply_mode() {
   return 0
 }
 
+# hapus symlink di folder proyek mode yang TIDAK menunjuk ke gudang (sisa skema lama)
+prune_foreign() { # <folder skill>
+  local dir="$1" l n=0
+  [ -d "$dir" ] || { echo 0; return 0; }
+  for l in "$dir"/*; do
+    [ -L "$l" ] || continue
+    case "$(readlink "$l")" in "$LIB"/*) ;; *) rm -f "$l"; n=$((n+1)) ;; esac
+  done
+  echo "$n"
+}
+# Qwen membaca QWEN.md dan AGENTS.md sekaligus; bila keduanya ada di folder mode, batasi ke QWEN.md (hanya di folder kerja kita)
+qwen_ctx_setting() { # <folder mode>
+  local d="$1"
+  [ -f "$d/QWEN.md" ] && [ -f "$d/AGENTS.md" ] || return 0
+  [ -f "$d/.qwen/settings.json" ] && return 0
+  mkdir -p "$d/.qwen"
+  printf '{"context":{"fileName":["QWEN.md"]}}\n' > "$d/.qwen/settings.json"
+  echo "  i $d/.qwen/settings.json dibuat (Qwen hanya membaca QWEN.md di sini; OpenCode tetap AGENTS.md)"
+}
+
 cmd_sync() {
-  local reset=0 m a ctx real d
-  [ "${1:-}" = "--reset" ] && reset=1
+  local reset=0 prune=0 m a ctx real d np
+  for a in "$@"; do case "$a" in --reset) reset=1 ;; --prune) prune=1 ;; esac; done
   for a in $(sync_agents); do
     agent_cfg "$a"
     # shellcheck disable=SC2086
@@ -167,8 +187,10 @@ cmd_sync() {
         cp "$ctx" "$ctx.bak"; cp "$CONF/templates/$m.md" "$ctx"
         echo "  reset: $ctx (cadangan: $A_CTX.bak)"
       fi
+      if [ "$prune" -eq 1 ]; then np="$(prune_foreign "$WORK/$m/$A_PDIR")"; [ "$np" -gt 0 ] && echo "  prune: $np symlink asing dihapus dari $WORK/$m/$A_PDIR"; fi
       apply_mode "$WORK/$m" "$m" "$a" 1
     done
+    case " $(sync_agents) " in *" qwen "*) qwen_ctx_setting "$WORK/$m" ;; esac
   done
   for a in $(sync_agents); do
     agent_cfg "$a"; real=0
@@ -247,7 +269,7 @@ cmd_check() {
     bad_line=""; info_line=""
     if [ "$fix" -eq 1 ]; then
       grep -rIlE 'CLAUDE_PLUGIN_ROOT|\.claude/skills' "$d" 2>/dev/null | while IFS= read -r f; do
-        sed -i -E 's#\$\{CLAUDE_PLUGIN_ROOT\}/(\.claude/)?skills/#'"$LIB"'/#g; s#(~|\$HOME)/\.claude/skills/#'"$LIB"'/#g' "$f"
+        sed -i -E 's#\$\{CLAUDE_PLUGIN_ROOT\}/(\.claude/)?skills/#'"$LIB"'/#g; s#(~|\$HOME)/\.claude/skills/#'"$LIB"'/#g; s#(^|[^A-Za-z0-9_./~-])(\./)?\.claude/skills/#\1'"$LIB"'/#g' "$f"
       done
     fi
     for pat in 'CLAUDE_PLUGIN_ROOT' '\.claude/skills'; do
@@ -317,7 +339,7 @@ cmd_check_code() {
 }
 
 cmd_doctor() {
-  local bad=0 warn=0 a v n t
+  local bad=0 warn=0 a v n t m l nf
   ok() { echo "ok        $*"; }
   no() { echo "GAGAL     $*"; bad=$((bad+1)); }
   wr() { echo "perhatian $*"; warn=$((warn+1)); }
@@ -352,6 +374,25 @@ cmd_doctor() {
   mkdir -p "$WORK"; t="$WORK/.doctor.$$"
   if ln -s "$LIB" "$t" 2>/dev/null; then ok "symlink didukung di $WORK"; else no "symlink tidak didukung di $WORK (jangan pakai ~/storage; atau set LINK_MODE=copy)"; fi
   rm -f "$t"
+  for m in $MODES; do
+    if [ -z "$(skills_for "$m" | tr -d ' ')" ]; then wr "mode $m tidak punya skill di modes.conf (isi SKILLS_$m lalu: mode sync)"; fi
+  done
+  nf=0
+  for m in $MODES; do for a in $(sync_agents); do
+    agent_cfg "$a"
+    for l in "$WORK/$m/$A_PDIR"/*; do
+      [ -L "$l" ] || continue
+      case "$(readlink "$l")" in "$LIB"/*) ;; *) nf=$((nf+1)) ;; esac
+    done
+  done; done
+  if [ "$nf" -gt 0 ]; then wr "$nf symlink asing (bukan ke gudang) di folder mode; hapus dengan: mode sync --prune"; else ok "tidak ada symlink asing di folder mode"; fi
+  for m in $MODES; do
+    case " $(sync_agents) " in *" qwen "*)
+      if [ -f "$WORK/$m/QWEN.md" ] && [ -f "$WORK/$m/AGENTS.md" ] && [ ! -f "$WORK/$m/.qwen/settings.json" ]; then
+        wr "Qwen membaca QWEN.md dan AGENTS.md sekaligus di $WORK/$m (isi ganda); jalankan: mode sync (membuat .qwen/settings.json)"
+      fi ;;
+    esac
+  done
   [ -n "${TERMUX_VERSION:-}" ] && { ok "Termux $TERMUX_VERSION"; command -v termux-wake-lock >/dev/null 2>&1 && ok "termux-wake-lock tersedia (jalankan sebelum sesi panjang agar tidak mati saat layar padam)" || wr "termux-wake-lock tidak ditemukan; perbarui paket termux-tools"; }
   echo
   echo "doctor: gagal $bad | perhatian $warn"

@@ -44,7 +44,11 @@ for k in ("slug", "ver", "updated", "mode", "topic"):
 if not isinstance(b["ver"], int) or isinstance(b["ver"], bool) or b["ver"] < 1: bad("ver harus integer >= 1")
 for k in ("slug", "updated", "topic"):
     if not isinstance(b[k], str) or not b[k].strip(): bad("%s harus string tak kosong" % k)
-if b["mode"] not in ("coding", "konten", "video"): bad("mode harus coding, konten, atau video")
+if b["mode"] not in ("coding", "konten", "video"): bad("mode harus persis coding, konten, atau video, huruf kecil (ditemukan %r)" % b["mode"])
+import datetime, re
+if not re.match(r"^\d{4}-\d{2}-\d{2}$", b["updated"]): bad("updated harus berformat YYYY-MM-DD (ditemukan %r)" % b["updated"])
+_today = datetime.date.today().isoformat()
+if b["updated"] != _today: print("PERINGATAN: updated (%s) bukan tanggal hari ini (%s); perbarui bila ini revisi" % (b["updated"], _today), file=sys.stderr)
 if b["slug"] != slug: bad("slug di brief.json ('%s') berbeda dari nama folder ('%s')" % (b["slug"], slug))
 if "needs_review" in b and not isinstance(b["needs_review"], bool): bad("needs_review harus boolean")
 if "answers" in b and not isinstance(b["answers"], (dict, str)): bad("answers harus objek atau string")

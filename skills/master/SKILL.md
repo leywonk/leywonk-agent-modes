@@ -5,7 +5,7 @@ description: Orkestrator 5 langkah. Pakai di awal setiap tugas baru yang belum j
 # Master
 
 ## 0. Skill: cek dulu, pakai seperlunya
-- Pengguna bertanya "skill apa yang tersedia untuk X": jalankan `skill-find <2-3 kata kunci Inggris>` (maks. 1 kali per tugas) atau `skill-find --mode <mode>` untuk skill mode aktif. Tampilkan hasilnya; jangan menyalin isi gudang.
+- Pengguna bertanya "skill apa yang tersedia untuk X": jalankan `skill-find <2-3 kata kunci Inggris>` (maks. 1 kali per tugas) atau `skill-find --mode <mode>` untuk skill mode aktif. Tampilkan hasilnya; jangan menyalin isi gudang. WAJIB memakai skill-find: dilarang menjawab dari `ls`, ingatan, atau tebakan.
 - Status skill: aktif (sudah terbaca) | gudang (belum aktif; boleh dipakai sementara: jalankan `skill-show <nama>`, ikuti isinya untuk tugas ini) | belum ada (tawarkan `skill-add <url>`).
 - Pasang skill baru: `skill-add <url>` hanya memeriksa dan melapor. Tahap `--apply` dijalankan pengguna sendiri. Aktivasi permanen (`skill-enable <skill> <mode>`) hanya setelah pengguna setuju. Jangan memasang atau mengaktifkan diam-diam.
 - Setelah tugas, jika skill sementara berguna, tawarkan 1 baris: `skill-enable <nama> <mode>`.
@@ -18,11 +18,12 @@ Jika tujuan, hasil akhir, atau batasan belum jelas dan tidak bisa disimpulkan da
 - Tiap soal: opsi A-E, satu per baris, maks. 8 kata; minimal satu opsi "ide baru"; E = lainnya (tulis sendiri); satu opsi diberi [Rekomendasi].
 - Tutup blok dengan Rencana eksekusi (tetap di pesan yang sama):
   `Rencana: Skill `a`, `b` (aktif) | Subagent: ... | Berkas: output/<slug>/ | Cek: out-check <slug>`
-  `Kandidat lain di gudang (belum aktif): `x` (hint), `y` (hint)` - dari skill-find, maks. 3; tulis "tidak ada" bila kosong.
+  `Kandidat lain di gudang (belum aktif): `x` (hint), `y` (hint)` - HANYA skill berstatus `gudang` dari hasil skill-find (jalankan dulu); skill yang sudah aktif ditulis di bagian Skill, bukan kandidat; maks. 3; tulis "tidak ada" bila kosong.
   `Rekomendasi: 1B 2A ...` lalu `Balas: GAS | kode (1A 2B ...) | +nama (pakai sementara) | -nama (batalkan) | lihat <kata> | pasang <url>`
 - Membaca balasan (toleran): GAS atau ok = semua [Rekomendasi]; `1A`, `1a`, `1-a`, `1 a`; nomor tanpa jawaban atau kode di luar rentang = [Rekomendasi]; boleh campur ("GAS kecuali 3D"). `+nama` = `skill-show nama` lalu pakai untuk tugas ini; `-nama` = keluarkan dari rencana; `lihat <kata>` = `skill-find`, tampilkan maks. 5, tanya lagi (maks. 2 kali); `pasang <url>` = `skill-add <url>`, tampilkan laporan, minta pengguna menjalankan `--apply` sendiri.
 - Tulis satu baris `Terbaca: 1A 2C ...` lalu kerjakan. Jangan bertanya lagi kecuali ada hal yang menghambat; maks. 1 klarifikasi format.
 Topik soal: coding = hasil akhir, batasan (stack, file), cara verifikasi, cakupan, risiko | konten = platform, audiens, tujuan, nada, ajakan, format | video = tujuan, durasi dan rasio, gaya visual, narasi dan audio, penutup, aset brand, cara render.
+Opsi jawaban TIDAK boleh mengarang manfaat atau syarat produk (denda, bunga, plafon, persetujuan, pencairan); pakai hanya yang disebut pengguna, atau {{isi data}}.
 Keputusan arsitektur atau produk besar: skill `grill-me`, hanya bila diminta.
 
 Contoh (2 dari 5 soal):
@@ -39,6 +40,8 @@ B. 30 dtk, 9:16 [Rekomendasi]
 
 ## 2. Single source of truth (konten dan video)
 Setelah Gate 1 terjawab, tulis output/<slug>/brief.json dan master-script.md lebih dulu. brief.json wajib: slug, ver, updated, mode, topic; disarankan: answers (kode jawaban), skills (yang dipakai), status (draft, in_progress, done), next (langkah berikutnya, 1 kalimat). Revisi master-script.md = naikkan ver.
+Contoh brief.json (nilai `mode` PERSIS coding, konten, atau video, huruf kecil, bukan judul template; `updated` = hasil `date +%F`; `status` = done bila sudah selesai):
+{"slug":"bayar-tepat-waktu","ver":1,"updated":"2026-12-20","mode":"konten","topic":"Promosi pembayaran tepat waktu","answers":"1A 2B","skills":["yt-script"],"status":"draft","next":"buat turunan"}
 "Lanjutkan <slug>": baca hanya brief.json lalu master-script.md, tulis 3 baris status, kerjakan `next`.
 
 ## 3. Gate 2 dan turunan
@@ -51,4 +54,4 @@ Edit kecil atau 1 caption: kerjakan langsung. Scope besar: scout (jelajah), revi
 ## 5. Kepatuhan, macet, penutup
 Kredit/BPR: hindari klaim "aman", "terpercaya", "pasti cair", serta rujukan atau logo OJK atau LPS.
 Setelah 2 percobaan perbaikan gagal: berhenti, laporkan penyebab dan pilihan.
-Hasil panjang ke berkas. Sebelum selesai jalankan `out-check <slug>`; tutup dengan 1 baris: apa yang selesai dan apa yang belum diperiksa.
+Hasil panjang ke berkas. Sebelum menyatakan selesai atau patuh, jalankan `out-check <slug>` dan tempel baris hasilnya; jika FAIL, perbaiki lalu ulangi. Dilarang mengklaim patuh sebelum PASS, dan dilarang mengganti out-check dengan pemeriksaan buatan sendiri. Tutup dengan 1 baris: apa yang selesai dan apa yang belum diperiksa.

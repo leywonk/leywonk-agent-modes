@@ -192,6 +192,7 @@ tugas ──► kecil & jelas? ──ya──► "Pakai: `skill`" (1 baris) ─�
      brief.json        {"slug":"bayar-tepat-waktu","ver":1,"updated":"2026-12-19","mode":"video","topic":"Promosi pembayaran tepat waktu"}
      master-script.md  naskah/rancangan utama
    ```
+   Nilai wajib: `mode` **persis** `coding`, `konten`, atau `video` (huruf kecil, bukan judul template); `updated` berformat `YYYY-MM-DD` (hasil `date +%F`); `slug` sama dengan nama folder.
    Kunci opsional di `brief.json` untuk melanjutkan sesi: `answers` (kode jawaban), `skills` (yang dipakai), `status` (`draft`, `in_progress`, `done`), `next` (langkah berikutnya, 1 kalimat).
 5. **Gate 2**: bila akan ada 3 turunan atau lebih, agen berhenti dan membalas nama berkas + ringkasan 3 baris. Balas `LANJUT`, atau tulis revisi 1 baris. Bila kurang dari 3, ia langsung mengerjakan.
 6. Turunan dibuat (`ig-carousel.md`, `yt-shorts.md`, `remotion-props.json`, ...), masing-masing merujuk `master-script.md` dan versinya.
@@ -394,9 +395,9 @@ Maksimal 15 baris preferensi tetap (platform, rasio video, nada, durasi favorit,
 |---|---|
 | `mode [-a qwen\|opencode] coding\|konten\|video` | masuk `~/work/<mode>`, pasang skill mode itu, jalankan agen (urutan pilihan agen: `-a`, env `MODE_AGENT`, `DEFAULT_AGENT`, lalu `qwen`, lalu `opencode`) |
 | `mode [-a ...] here <mode>` | pasang skill mode di folder saat ini (repo sendiri), jalankan agen; symlink otomatis dikecualikan dari git lewat `.git/info/exclude`; `QWEN.md`/`AGENTS.md` milikmu tidak ditimpa |
-| `mode doctor` | 0-token: cek bash, git, node, python3, agen terpasang, symlink, PATH, gudang, daftar kata terlarang |
+| `mode doctor` | 0-token: cek bash, git, node, python3, agen terpasang, symlink, PATH, gudang, daftar kata terlarang; juga memperingatkan mode tanpa skill, symlink asing di folder mode, dan konteks ganda (`QWEN.md` + `AGENTS.md` terbaca Qwen sekaligus) |
 | `mode safe` | kuota mepet: hanya skill `SAFE`, folder netral `~/work/safe` |
-| `mode sync [--reset]` | segarkan symlink dari `modes.conf`; `--reset` mengganti `QWEN.md` tiap mode dengan template (cadangan `.bak`) |
+| `mode sync [--reset] [--prune]` | segarkan symlink dari `modes.conf`; `--reset` mengganti `QWEN.md`/`AGENTS.md` tiap mode dengan template (cadangan `.bak`); `--prune` menghapus symlink asing (bukan ke gudang) di folder mode. Bila `QWEN.md` dan `AGENTS.md` sama-sama ada di folder mode, sync menulis `.qwen/settings.json` (`context.fileName` = `QWEN.md`) agar Qwen tidak membaca isi ganda; berkas milikmu tidak ditimpa |
 | `mode import [folder]` | kumpulkan skill ke gudang (tanpa argumen: **memindahkan** skill asli dari `~/.qwen/skills`) |
 | `mode list` | jumlah skill dan perkiraan token per mode |
 | `mode check [--fix]` | audit skill aktif; exit 1 bila perlu tindakan |
@@ -415,7 +416,7 @@ Maksimal 15 baris preferensi tetap (platform, rasio video, nada, durasi favorit,
 - **Info saja:** rujukan ke tool Claude (`AskUserQuestion`, `TodoWrite`, `ExitPlanMode`, Task/Skill tool) yang tidak ada di Qwen. Pakai bagian teks skill itu saja.
 
 ### `out-check` memeriksa
-1. Semua `.json` valid; `brief.json` memuat `slug` (sama dengan nama folder), `ver` (integer ≥ 1), `updated`, `mode`, `topic`.
+1. Semua `.json` valid; `brief.json` memuat `slug` (sama dengan nama folder), `ver` (integer ≥ 1), `updated` (`YYYY-MM-DD`; bukan tanggal hari ini = peringatan, tidak gagal), `mode` (persis `coding`, `konten`, atau `video`; pesan galat menampilkan nilai yang ditemukan), `topic`.
 2. `remotion-props.json` (bila ada) memuat `"ver"` sama dengan `brief.json`.
 3. Tiap turunan `.md` memuat `source: master-script.md@ver=N` yang cocok (`ver=2` tidak lolos sebagai `ver=21`), dan `master-script.md` ada.
 4. Tidak ada kata terlarang di `*.md` dan `*.json` (kata utuh, tidak peka huruf besar-kecil).
@@ -474,8 +475,11 @@ Urut dari dampak terbesar:
 | PERHATIAN: ada N skill asli di `~/.qwen/skills` | skill lama masih aktif di semua mode; `mode import` memindahkannya ke gudang |
 | Symlink gagal / skill tidak terbaca | berkas ada di `~/storage/...`; pindahkan ke `~` |
 | `mode check`: `menyebut 'X' tapi tidak aktif` | tambahkan X ke `SKILLS_<mode>` lalu `mode sync`, atau hapus sebutannya dari template |
+| `out-check`: mode harus persis coding, konten, atau video | model menyalin judul template; ubah `"mode"` di `brief.json` menjadi `konten`/`video`/`coding`. Instruksi `master` sudah memuat contoh yang benar |
 | `out-check` exit 2 | `compliance-terms.txt` tidak ada/kosong atau `python3` tidak terpasang; perbaiki, jangan pakai `--no-compliance` kecuali sengaja |
 | `out-check`: versi basi | turunan belum diperbarui setelah `ver` naik; perbarui baris `source: master-script.md@ver=N` dan isinya |
+| `mode doctor`: symlink asing | sisa skema lama; `mode sync --prune` (hanya menghapus link, bukan isi skill) |
+| `mode doctor`: Qwen membaca QWEN.md dan AGENTS.md sekaligus | `mode sync` menulis `.qwen/settings.json` per folder mode; di luar folder mode, set `context.fileName` sendiri bila perlu |
 | Muncul berkas `*.new` | versi repo berbeda dari berkas yang kamu ubah; bandingkan dengan `diff`, ambil bagian yang perlu |
 | Model tidak mengikuti format A-E atau `GAS` | model terlalu kecil atau mengabaikan skill; coba model lain untuk sesi `master`, atau minta eksplisit "pakai skill master" |
 | Sesi terputus di HP | `termux-wake-lock`, matikan battery optimization |

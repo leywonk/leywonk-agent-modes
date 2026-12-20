@@ -215,6 +215,45 @@ nchk "status tidak valid ditolak" out-check uji2
 printf '{"slug":"uji2","ver":1,"updated":"2026-12-19","mode":"konten","topic":"t","skills":"ig-plan"}\n' > "$D2/brief.json"
 nchk "skills bukan array ditolak" out-check uji2
 
+echo "== penguatan (out-check, doctor, sync, master)"
+D3="$HOME/work/konten/output/uji3"; mkdir -p "$D3"; printf 'n\n' > "$D3/master-script.md"
+printf '{"slug":"uji3","ver":1,"updated":"2026-12-19","mode":"KONTEN IG / YouTube","topic":"t"}\n' > "$D3/brief.json"
+out="$(out-check uji3 2>&1)"; echo "$out" | grep -q "ditemukan 'KONTEN IG / YouTube'" && ok "out-check menampilkan nilai mode yang salah" || bad "pesan mode ($out)"
+nchk "mode berisi judul template ditolak" out-check uji3
+printf '{"slug":"uji3","ver":1,"updated":"30/03/2026","mode":"konten","topic":"t"}\n' > "$D3/brief.json"
+out="$(out-check uji3 2>&1)"; echo "$out" | grep -q "YYYY-MM-DD" && ok "format updated divalidasi" || bad "format updated ($out)"
+printf '{"slug":"uji3","ver":1,"updated":"2026-03-30","mode":"konten","topic":"t"}\n' > "$D3/brief.json"
+out="$(out-check uji3 2>&1)"; echo "$out" | grep -q "PERINGATAN: updated" && echo "$out" | grep -q '^PASS' && ok "tanggal lama: peringatan tetapi PASS" || bad "peringatan tanggal ($out)"
+# sync membuat settings Qwen per folder mode; tidak menimpa yang sudah ada
+mode sync >/dev/null 2>&1
+chk "sync membuat .qwen/settings.json (Qwen hanya QWEN.md)" grep -q '"QWEN.md"' "$HOME/work/konten/.qwen/settings.json"
+printf '{"x":1}\n' > "$HOME/work/video/.qwen/settings.json"; mode sync >/dev/null 2>&1
+chk "settings.json milik pengguna tidak ditimpa" grep -q '"x":1' "$HOME/work/video/.qwen/settings.json"
+rm -f "$HOME/work/konten/.qwen/settings.json"
+mode doctor 2>&1 | grep -q 'membaca QWEN.md dan AGENTS.md sekaligus' && ok "doctor memperingatkan konteks ganda" || bad "doctor konteks ganda"
+mode sync >/dev/null 2>&1
+# doctor: mode tanpa skill, symlink asing; sync --prune
+cp "$HOME/.qwen-modes/modes.conf" "$T/modes.conf.keep"; printf 'SKILLS_coding=""\n' >> "$HOME/.qwen-modes/modes.conf"
+mode doctor 2>&1 | grep -q 'mode coding tidak punya skill' && ok "doctor: mode tanpa skill" || bad "doctor mode kosong"
+cp "$T/modes.conf.keep" "$HOME/.qwen-modes/modes.conf"
+ln -s /tmp "$HOME/work/konten/.qwen/skills/asing"
+mode doctor 2>&1 | grep -q 'symlink asing' && ok "doctor: symlink asing" || bad "doctor symlink asing"
+out="$(mode sync --prune 2>&1)"; echo "$out" | grep -q 'prune' && ok "sync --prune melapor" || bad "prune melapor"
+chk "symlink asing dihapus" test ! -e "$HOME/work/konten/.qwen/skills/asing"
+chk "symlink ke gudang tetap ada" bash -c 'test -n "$(find "$HOME/work/konten/.qwen/skills" -maxdepth 1 -type l | head -1)"'
+# check --fix: path relatif .claude/skills/
+mkdir -p "$HOME/skills-lib/relfix"; printf -- '---\nname: relfix\ndescription: x\n---\nrun python .claude/skills/relfix/s.py\n' > "$HOME/skills-lib/relfix/SKILL.md"
+skill-enable relfix konten >/dev/null 2>&1; mode check --fix >/dev/null 2>&1
+chk "check --fix menangani path relatif .claude/skills/" grep -q "$HOME/skills-lib/relfix/s.py" "$HOME/skills-lib/relfix/SKILL.md"
+skill-rm relfix konten >/dev/null 2>&1
+# instruksi master dan kontrak
+chk "master: wajib skill-find, dilarang menebak lewat ls" grep -q 'WAJIB memakai skill-find' "$HOME/skills-lib/master/SKILL.md"
+chk "master: kandidat hanya status gudang" grep -q 'HANYA skill berstatus `gudang`' "$HOME/skills-lib/master/SKILL.md"
+chk "master: contoh brief.json dengan mode persis" grep -q '"mode":"konten"' "$HOME/skills-lib/master/SKILL.md"
+chk "master: out-check wajib PASS, tidak diganti buatan sendiri" grep -q 'dilarang mengganti out-check' "$HOME/skills-lib/master/SKILL.md"
+chk "master: dilarang mengarang manfaat/syarat produk" grep -q 'TIDAK boleh mengarang manfaat' "$HOME/skills-lib/master/SKILL.md"
+chk "kontrak butir 4: tidak mengarang manfaat produk" grep -q 'manfaat atau syarat produk' "$HOME/.qwen/QWEN.md"
+
 echo
 echo "HASIL: $PASS lulus, $FAIL gagal"
 [ "$FAIL" -eq 0 ]
